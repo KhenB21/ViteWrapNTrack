@@ -1,3 +1,4 @@
+const L = require('../db/legacy');
 // services/movementClassification.js
 //
 // Extracted from routes/inventory-reports.js GET /movement-analysis so the
@@ -43,9 +44,9 @@ async function getMovementAnalysis(pool, days = 90) {
           AND o.order_date >= CURRENT_DATE - ($1::int * INTERVAL '1 day')
           THEN 1
         END) as sales_frequency
-      FROM inventory_items i
-      LEFT JOIN all_order_products op ON i.sku = op.sku
-      LEFT JOIN all_orders o ON op.order_id = o.order_id
+      FROM ${L.inventoryItems} i
+      LEFT JOIN ${L.allOrderProducts} op ON i.sku = op.sku
+      LEFT JOIN ${L.allOrders} o ON op.order_id = o.order_id
       WHERE i.is_active = true
       GROUP BY i.sku, i.name, i.category, i.quantity, i.unit_price, i.reorder_level
     ),

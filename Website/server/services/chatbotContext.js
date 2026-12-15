@@ -22,22 +22,31 @@ let _cachedAt = 0;
 // Products a customer is actually allowed to buy — mirrors the query in
 // routes/available-inventory.js (minus the image blob, which would blow up the
 // prompt; images are re-attached server-side when a recommendation is resolved).
+// Boutique section keys used by the web app (same map as routes/available-inventory.js).
+const SLUG_TO_SECTION = {
+  packaging: 'packaging', beverages: 'beverages', food: 'food', kitchenware: 'kitchenware',
+  'home-decor': 'homeDecor', 'face-body': 'faceAndBody', 'clothing-accessories': 'clothing',
+  customization: 'customization', others: 'others',
+};
+
 async function fetchProducts() {
   const { rows } = await pool.query(`
-    SELECT ai.category      AS storefront_category,
-           i.sku,
-           i.name,
-           i.unit_price,
-           i.category       AS inventory_category
-    FROM public.available_inventory ai
-    JOIN public.inventory_items i ON i.sku = ai.sku
-    WHERE i.is_active = true
-    ORDER BY ai.category, i.name ASC
+    SELECT c.slug           AS storefront_slug,
+           p.sku,
+           p.name,
+           p.selling_price  AS unit_price,
+           pc.name          AS inventory_category
+    FROM shop_listings sl
+    JOIN categories c  ON c.id = sl.category_id
+    JOIN products p    ON p.id = sl.product_id
+    JOIN categories pc ON pc.id = p.category_id
+    WHERE p.archived_at IS NULL
+    ORDER BY c.slug, p.name ASC
   `);
-  return rows;
+  return rows.map(({ storefront_slug: slug, ...r }) => ({ storefront_category: SLUG_TO_SECTION[slug] || slug, ...r }));
 }
 
-// Active showcase bundles plus the items inside them, so the bot can pitch a
+// Visible showcase bundles plus the items inside them, so the bot can pitch a
 // ready-made package instead of making the customer assemble one item at a time.
 async function fetchBundles() {
   const { rows } = await pool.query(`
@@ -46,17 +55,15 @@ async function fetchBundles() {
            b.title,
            b.description,
            COALESCE(
-             json_agg(
-               json_build_object('sku', bi.sku, 'name', ii.name, 'quantity', bi.quantity)
-               ORDER BY bi.id
-             ) FILTER (WHERE bi.sku IS NOT NULL),
+             json_agg(json_build_object('sku', p.sku, 'name', p.name, 'quantity', bi.quantity) ORDER BY p.sku)
+               FILTER (WHERE p.sku IS NOT NULL),
              '[]'
            ) AS items,
-           COALESCE(SUM(ii.unit_price * bi.quantity), 0) AS bundle_total
-    FROM showcase_bundles b
-    LEFT JOIN bundle_items bi     ON bi.bundle_id = b.id
-    LEFT JOIN inventory_items ii  ON ii.sku = bi.sku AND ii.is_active = true
-    WHERE b.is_active = true
+           COALESCE(SUM(p.selling_price * bi.quantity), 0) AS bundle_total
+    FROM bundles b
+    LEFT JOIN bundle_items bi ON bi.bundle_id = b.id
+    LEFT JOIN products p      ON p.id = bi.product_id AND p.archived_at IS NULL
+    WHERE b.is_visible AND b.archived_at IS NULL
     GROUP BY b.id
     ORDER BY b.created_at DESC
   `);

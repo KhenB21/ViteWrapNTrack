@@ -13,71 +13,51 @@ class NotificationService {
       message,
       type,
       priority = 'normal',
-      category,
-      metadata = {}
+      category = null,
+      metadata = {},
+      audience = 'staff',
     } = notificationData;
+
+    // Only staff have a notification bell; customers see order changes on their order pages.
+    if (audience !== 'staff' || !userId) return null;
 
     try {
       const existing = await pool.query(`
         SELECT id FROM notifications
-        WHERE user_id = $1 AND type = $2 AND category = $3
-        AND is_read = false
-        AND created_at > NOW() - INTERVAL '2 hours'
-        ORDER BY created_at DESC
-        LIMIT 1
+        WHERE staff_id = $1 AND type = $2 AND category IS NOT DISTINCT FROM $3
+          AND read_at IS NULL AND created_at > NOW() - INTERVAL '2 hours'
+        ORDER BY created_at DESC LIMIT 1
       `, [userId, type, category]);
 
       if (existing.rows.length > 0) {
         const result = await pool.query(`
-          UPDATE notifications
-          SET title = $1, message = $2, priority = $3, metadata = $4, created_at = NOW()
-          WHERE id = $5
-          RETURNING *
+          UPDATE notifications SET title = $1, message = $2, priority = $3, metadata = $4, created_at = NOW()
+          WHERE id = $5 RETURNING id, staff_id AS user_id, type, title, message, priority, category, metadata, link, (read_at IS NOT NULL) AS is_read, read_at, created_at
         `, [title, message, priority, JSON.stringify(metadata), existing.rows[0].id]);
-
         return result.rows[0];
       }
 
       const result = await pool.query(`
-        INSERT INTO notifications (user_id, title, message, type, priority, category, metadata)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
-        RETURNING *
+        INSERT INTO notifications (staff_id, title, message, type, priority, category, metadata)
+        SELECT id, $2, $3, $4, $5, $6, $7 FROM staff WHERE id = $1
+        RETURNING id, staff_id AS user_id, type, title, message, priority, category, metadata, link, (read_at IS NOT NULL) AS is_read, read_at, created_at
       `, [userId, title, message, type, priority, category, JSON.stringify(metadata)]);
-
-      return result.rows[0];
+      return result.rows[0] || null;
     } catch (error) {
       console.error('Error creating notification:', error);
       throw error;
     }
   }
 
-  // Create notifications for multiple users (excluding customers)
-  static async createBulkNotification(notificationData, excludeCustomers = true) {
+  // Same notification for every active staff member.
+  static async createBulkNotification(notificationData) {
     try {
-      // Get all users except customers
-      let userQuery = 'SELECT user_id FROM users WHERE role != $1';
-      const queryParams = ['customer'];
-
-      if (excludeCustomers) {
-        // Already excluding customers
-      }
-
-      const users = await pool.query(userQuery, queryParams);
-      
+      const staff = await pool.query('SELECT id FROM staff WHERE is_active AND archived_at IS NULL');
       const notifications = [];
-      
-      for (const user of users.rows) {
-        const notification = await this.createNotification({
-          ...notificationData,
-          userId: user.user_id
-        });
-        
-        // Only add non-null notifications (null means duplicate was skipped)
-        if (notification) {
-          notifications.push(notification);
-        }
+      for (const member of staff.rows) {
+        const notification = await this.createNotification({ ...notificationData, userId: member.id });
+        if (notification) notifications.push(notification);
       }
-
       return notifications;
     } catch (error) {
       console.error('Error creating bulk notifications:', error);
@@ -95,7 +75,7 @@ class NotificationService {
     try {
       let name = customerName;
       if (!name && customerId) {
-        const r = await pool.query('SELECT name FROM customer_details WHERE customer_id = $1', [customerId]);
+        const r = await pool.query('SELECT full_name AS name FROM customers WHERE id = $1', [customerId]);
         name = r.rows[0]?.name;
       }
       const who = name || 'A customer';
@@ -122,119 +102,47 @@ class NotificationService {
     }
   }
 
-  // Get notifications for a user
   static async getUserNotifications(userId, limit = 50, offset = 0) {
-    try {
-      const result = await pool.query(`
-        SELECT * FROM notifications 
-        WHERE user_id = $1 
-        ORDER BY created_at DESC 
-        LIMIT $2 OFFSET $3
-      `, [userId, limit, offset]);
-
-      // Ensure metadata is properly parsed
-      const notifications = result.rows.map(notification => {
-        try {
-          if (notification.metadata && typeof notification.metadata === 'string') {
-            notification.metadata = JSON.parse(notification.metadata);
-          }
-        } catch (error) {
-          console.warn('Error parsing notification metadata:', error);
-          notification.metadata = {};
-        }
-        return notification;
-      });
-
-      return notifications;
-    } catch (error) {
-      console.error('Error getting user notifications:', error);
-      throw error;
-    }
+    const result = await pool.query(`
+      SELECT id, staff_id AS user_id, type, title, message, priority, category, metadata, link, (read_at IS NOT NULL) AS is_read, read_at, created_at FROM notifications WHERE staff_id = $1
+      ORDER BY created_at DESC LIMIT $2 OFFSET $3
+    `, [userId, Number(limit) || 50, Number(offset) || 0]);
+    return result.rows;
   }
 
-  // Get unread notification count
   static async getUnreadCount(userId) {
-    try {
-      const result = await pool.query(`
-        SELECT COUNT(*) as count FROM notifications 
-        WHERE user_id = $1 AND is_read = false
-      `, [userId]);
-
-      return parseInt(result.rows[0].count);
-    } catch (error) {
-      console.error('Error getting unread count:', error);
-      throw error;
-    }
+    const result = await pool.query('SELECT COUNT(*) AS count FROM notifications WHERE staff_id = $1 AND read_at IS NULL', [userId]);
+    return Number(result.rows[0].count);
   }
 
-  // Mark notification as read
   static async markAsRead(notificationId, userId) {
-    try {
-      const result = await pool.query(`
-        UPDATE notifications 
-        SET is_read = true, read_at = NOW() 
-        WHERE id = $1 AND user_id = $2
-        RETURNING *
-      `, [notificationId, userId]);
-
-      return result.rows[0];
-    } catch (error) {
-      console.error('Error marking notification as read:', error);
-      throw error;
-    }
+    const result = await pool.query(`
+      UPDATE notifications SET read_at = COALESCE(read_at, NOW()) WHERE id = $1 AND staff_id = $2 RETURNING id, staff_id AS user_id, type, title, message, priority, category, metadata, link, (read_at IS NOT NULL) AS is_read, read_at, created_at
+    `, [notificationId, userId]);
+    return result.rows[0];
   }
 
-  // Mark all notifications as read for a user
   static async markAllAsRead(userId) {
-    try {
-      // First get the count of unread notifications
-      const countResult = await pool.query(`
-        SELECT COUNT(*) as count FROM notifications 
-        WHERE user_id = $1 AND is_read = false
-      `, [userId]);
-
-      // Then update them
-      const updateResult = await pool.query(`
-        UPDATE notifications 
-        SET is_read = true, read_at = NOW() 
-        WHERE user_id = $1 AND is_read = false
-      `, [userId]);
-
-      return {
-        count: parseInt(countResult.rows[0].count),
-        updated: updateResult.rowCount
-      };
-    } catch (error) {
-      console.error('Error marking all notifications as read:', error);
-      throw error;
-    }
+    const result = await pool.query('UPDATE notifications SET read_at = NOW() WHERE staff_id = $1 AND read_at IS NULL', [userId]);
+    return { count: result.rowCount, updated: result.rowCount };
   }
 
-  // Delete old notifications (cleanup)
+  // Removes read notifications older than the given number of days.
   static async deleteOldNotifications(daysOld = 30) {
-    try {
-      const result = await pool.query(`
-        DELETE FROM notifications 
-        WHERE created_at < NOW() - INTERVAL '${daysOld} days'
-        AND is_read = true
-      `);
-
-      return result.rowCount;
-    } catch (error) {
-      console.error('Error deleting old notifications:', error);
-      throw error;
-    }
+    const result = await pool.query(
+      "DELETE FROM notifications WHERE read_at IS NOT NULL AND created_at < NOW() - make_interval(days => $1)", [Number(daysOld) || 30]);
+    return result.rowCount;
   }
 
-  // Clean up duplicate notifications
+  // Keeps the newest of identical unread alerts (same person, type, group and title).
   static async cleanupDuplicateNotifications() {
-    try {
-      const result = await pool.query('SELECT cleanup_duplicate_notifications() as deleted_count');
-      return result.rows[0].deleted_count;
-    } catch (error) {
-      console.error('Error cleaning up duplicate notifications:', error);
-      throw error;
-    }
+    const result = await pool.query(`
+      DELETE FROM notifications n USING notifications newer
+      WHERE n.staff_id = newer.staff_id AND n.type = newer.type AND n.title = newer.title
+        AND n.category IS NOT DISTINCT FROM newer.category
+        AND n.read_at IS NULL AND newer.read_at IS NULL
+        AND (n.created_at, n.id) < (newer.created_at, newer.id)`);
+    return result.rowCount;
   }
 
   // Check stock levels and create alerts
@@ -242,19 +150,19 @@ class NotificationService {
     try {
       // Get products with stock below 100
       const result = await pool.query(`
-        SELECT inventory_items.sku, inventory_items.name, inventory_items.quantity, suppliers.name as supplier_name
-        FROM inventory_items 
-        LEFT JOIN suppliers ON inventory_items.supplier_id = suppliers.supplier_id
-        WHERE inventory_items.quantity < 100 AND inventory_items.is_active = true
+        SELECT p.sku, p.name, p.stock_on_hand AS quantity, s.company_name AS supplier_name
+        FROM products p
+        LEFT JOIN suppliers s ON s.id = p.supplier_id
+        WHERE p.stock_on_hand < 100 AND p.archived_at IS NULL
       `);
 
       if (result.rows.length > 0) {
         // Create a single notification for all low stock products to avoid spam
         const productList = result.rows.map(p => `${p.name} (${p.sku}): ${p.quantity} units`).join(', ');
-        
+
         // Use a more specific title to prevent duplicates
         const title = `⚠️ Low Stock Alert - ${result.rows.length} Products`;
-        
+
         await this.createBulkNotification({
           title: title,
           message: `${result.rows.length} product(s) are below 100 units: ${productList}`,
@@ -285,14 +193,12 @@ class NotificationService {
     try {
       // Get products expiring within 7 days
       const result = await pool.query(`
-        SELECT inventory_items.sku, inventory_items.name, inventory_items.expiration, suppliers.name as supplier_name
-        FROM inventory_items 
-        LEFT JOIN suppliers ON inventory_items.supplier_id = suppliers.supplier_id
-        WHERE inventory_items.expirable = true 
-        AND inventory_items.expiration IS NOT NULL 
-        AND inventory_items.expiration <= NOW() + INTERVAL '7 days'
-        AND inventory_items.expiration > NOW()
-        AND inventory_items.is_active = true
+        SELECT p.sku, p.name, p.expires_on AS expiration, s.company_name AS supplier_name
+        FROM products p
+        LEFT JOIN suppliers s ON s.id = p.supplier_id
+        WHERE p.is_expirable AND p.expires_on IS NOT NULL
+          AND p.expires_on <= CURRENT_DATE + 7 AND p.expires_on > CURRENT_DATE
+          AND p.archived_at IS NULL
       `);
 
       if (result.rows.length > 0) {
@@ -309,7 +215,7 @@ class NotificationService {
         // Create notifications for each group
         for (const [days, products] of Object.entries(groupedProducts)) {
           const productList = products.map(p => `${p.name} (${p.sku})`).join(', ');
-          
+
           await this.createBulkNotification({
             title: '⏰ Expiration Alert',
             message: `${products.length} product(s) expire in ${days} day(s): ${productList}`,
@@ -340,29 +246,25 @@ class NotificationService {
   // Check fast-moving products
   static async checkFastMovingProducts() {
     try {
-      // First, update the fast_moving status based on sales data
-      await pool.query('SELECT update_fast_moving_status()');
-      
-      // Get ONLY fast-moving products with stock below 200
+      // Fast-moving = 50 or more units went out on orders in the last 30 days (from the stock ledger).
       const result = await pool.query(`
-        SELECT inventory_items.sku, inventory_items.name, inventory_items.quantity, 
-               suppliers.name as supplier_name, inventory_items.sales_count_30_days
-        FROM inventory_items 
-        LEFT JOIN suppliers ON inventory_items.supplier_id = suppliers.supplier_id
-        WHERE inventory_items.fast_moving = true 
-        AND inventory_items.quantity < 200 
-        AND inventory_items.is_active = true
+        SELECT p.sku, p.name, p.stock_on_hand AS quantity, s.company_name AS supplier_name, sold.units AS sales_count_30_days
+        FROM products p
+        JOIN (SELECT product_id, -SUM(quantity_change) AS units FROM stock_movements
+              WHERE type = 'order' AND created_at > NOW() - INTERVAL '30 days' GROUP BY product_id) sold ON sold.product_id = p.id
+        LEFT JOIN suppliers s ON s.id = p.supplier_id
+        WHERE sold.units >= 50 AND p.stock_on_hand < 200 AND p.archived_at IS NULL
       `);
 
       if (result.rows.length > 0) {
         // Create a single notification for all fast-moving products to avoid spam
-        const productList = result.rows.map(p => 
+        const productList = result.rows.map(p =>
           `"${p.name}" (${p.sku}): ${p.quantity} units (Sold ${p.sales_count_30_days} units in 30 days)`
         ).join(', ');
-        
+
         // Use a more specific title to prevent duplicates
         const title = `🚨 URGENT: Fast-Moving Product Low Stock - ${result.rows.length} Products`;
-        
+
         await this.createBulkNotification({
           title: title,
           message: `${result.rows.length} fast-moving product(s) are below 200 units: ${productList}`,

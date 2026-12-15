@@ -1,3 +1,4 @@
+const L = require('../db/legacy');
 /* ===========================================================================
    Sales metrics — how the Sales Report counts revenue and profit
    ---------------------------------------------------------------------------
@@ -49,10 +50,10 @@ const paidSalesCtes = () => `
       ${PAID_AMOUNT_SQL} AS amount,
       -- A down payment kept from a cancelled order (non-refundable deposit).
       EXISTS (
-        SELECT 1 FROM all_orders co
+        SELECT 1 FROM ${L.allOrders} co
         WHERE co.order_id::text = i.order_id::text AND co.status = 'Cancelled'
       ) AS is_cancelled
-    FROM invoices i
+    FROM ${L.invoices} i
     WHERE i.status = 'PAID'
       AND (COALESCE(i.paid_at, i.updated_at, i.issued_at, i.created_at) AT TIME ZONE '${REPORT_TIME_ZONE}')::date BETWEEN $1 AND $2
   ),
@@ -62,7 +63,7 @@ const paidSalesCtes = () => `
       SUM(op.quantity * COALESCE(op.unit_price, 0)) AS goods_value,
       SUM(op.quantity * op.cost_price) AS goods_cost,
       BOOL_AND(op.cost_price IS NOT NULL AND op.unit_price IS NOT NULL) AS has_all_costs
-    FROM all_order_products op
+    FROM ${L.allOrderProducts} op
     WHERE op.order_id::text IN (SELECT order_id FROM payments)
     GROUP BY op.order_id
   ),
@@ -87,7 +88,7 @@ const paidSalesCtes = () => `
 const retainedDepositsCte = () => `
   retained_deposits AS (
     SELECT i.order_id::text AS order_id, SUM(${PAID_AMOUNT_SQL}) AS amount
-    FROM invoices i
+    FROM ${L.invoices} i
     WHERE i.status = 'PAID'
     GROUP BY i.order_id::text
   )`;
@@ -122,7 +123,7 @@ async function getPaidSalesTotals(db, startDate, endDate) {
     revenue,
     profit,
     profitMarginPct: toPct(profit, revenue),
-    // Margin from orders whose every product has a real cost (null if none).
+    // Margin from ${L.liveOrders} whose every product has a real cost (null if none).
     actualMarginPct: toPct(costedProfit, costedRevenue),
     paidOrders: toNumber(row.paid_orders),
     estimatedOrders: toNumber(row.estimated_orders),

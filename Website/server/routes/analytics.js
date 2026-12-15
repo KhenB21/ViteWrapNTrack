@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../config/db');
+const L = require('../db/legacy');
 const requireRole = require('../middleware/requireRole');
 const { resolveScope, requireFinancialScope } = require('../middleware/analyticsScope');
 const { getReplenishmentSuggestions } = require('../services/replenishment');
@@ -94,12 +95,12 @@ router.get('/kpis', requireFinancialScope(), async (req, res) => {
     const aggQuery = `
       WITH period_orders AS (
         SELECT o.order_id, o.status, o.total_cost
-        FROM all_orders o
+        FROM ${L.allOrders} o
         WHERE o.order_date::date BETWEEN $1 AND $2
       ),
       lines AS (
         SELECT op.quantity, op.unit_price, op.cost_price
-        FROM all_order_products op
+        FROM ${L.allOrderProducts} op
         JOIN period_orders po ON po.order_id = op.order_id
         WHERE po.status IN ${REVENUE_STATUSES}
       ),
@@ -123,14 +124,14 @@ router.get('/kpis', requireFinancialScope(), async (req, res) => {
         -- Deducted from gross profit to give net profit.
         COALESCE((
           SELECT SUM(inv.delivery_fee)
-          FROM invoices inv
+          FROM ${L.invoices} inv
           JOIN period_orders po2 ON po2.order_id = inv.order_id
           WHERE inv.status <> 'CANCELLED' AND po2.status IN ${REVENUE_STATUSES}
         ), 0) AS delivery_fees
     `;
     const arQuery = `
       SELECT COALESCE(SUM(${outstandingAmountSql('i')}), 0) AS outstanding
-      FROM invoices i
+      FROM ${L.invoices} i
       WHERE ${receivableInvoiceSql('i')} AND i.issued_at::date BETWEEN $1 AND $2
     `;
     const dailySeriesQuery = `
@@ -145,7 +146,7 @@ router.get('/kpis', requireFinancialScope(), async (req, res) => {
           COALESCE(SUM(o.total_cost) FILTER (WHERE o.status IN ${REVENUE_STATUSES}), 0)
             + COALESCE(SUM(rd.amount) FILTER (WHERE o.status = 'Cancelled'), 0) AS revenue,
           COUNT(*) FILTER (WHERE o.status = 'Cancelled') AS cancelled
-        FROM all_orders o
+        FROM ${L.allOrders} o
         LEFT JOIN retained_deposits rd ON rd.order_id = o.order_id::text
         WHERE o.order_date::date BETWEEN $1 AND $2
         GROUP BY o.order_date::date
@@ -162,8 +163,8 @@ router.get('/kpis', requireFinancialScope(), async (req, res) => {
       daily AS (
         SELECT o.order_date::date AS d,
           COALESCE(SUM(op.quantity * (op.unit_price - op.cost_price)) FILTER (WHERE op.cost_price IS NOT NULL), 0) AS margin
-        FROM all_orders o
-        JOIN all_order_products op ON op.order_id = o.order_id
+        FROM ${L.allOrders} o
+        JOIN ${L.allOrderProducts} op ON op.order_id = o.order_id
         WHERE o.order_date::date BETWEEN $1 AND $2 AND o.status IN ${REVENUE_STATUSES}
         GROUP BY o.order_date::date
       )
@@ -177,7 +178,7 @@ router.get('/kpis', requireFinancialScope(), async (req, res) => {
       ),
       daily AS (
         SELECT i.issued_at::date AS d, COALESCE(SUM(${outstandingAmountSql('i')}), 0) AS ar
-        FROM invoices i
+        FROM ${L.invoices} i
         WHERE ${receivableInvoiceSql('i')} AND i.issued_at::date BETWEEN $1 AND $2
         GROUP BY i.issued_at::date
       )
@@ -315,8 +316,8 @@ router.get('/timeseries', requireFinancialScope(), async (req, res) => {
       ),
       data AS (
         SELECT date_trunc('${granularity}', o.order_date) AS bucket, ${valueExpr} AS value
-        FROM all_orders o
-        ${joinLines ? 'LEFT JOIN all_order_products op ON op.order_id = o.order_id' : ''}
+        FROM ${L.allOrders} o
+        ${joinLines ? `LEFT JOIN ${L.allOrderProducts} op ON op.order_id = o.order_id` : ''}
         WHERE o.order_date::date BETWEEN $1 AND $2
         GROUP BY date_trunc('${granularity}', o.order_date)
       )
@@ -360,9 +361,9 @@ router.get('/breakdown', requireFinancialScope(), async (req, res) => {
         query = `
           SELECT COALESCE(i.category, 'Uncategorized') AS key, COALESCE(i.category, 'Uncategorized') AS label,
             SUM(op.quantity * op.unit_price) AS value
-          FROM all_order_products op
-          JOIN all_orders o ON o.order_id = op.order_id
-          JOIN inventory_items i ON i.sku = op.sku
+          FROM ${L.allOrderProducts} op
+          JOIN ${L.allOrders} o ON o.order_id = op.order_id
+          JOIN ${L.inventoryItems} i ON i.sku = op.sku
           WHERE o.order_date::date BETWEEN $1 AND $2 AND o.status IN ${REVENUE_STATUSES}
           GROUP BY COALESCE(i.category, 'Uncategorized')
         `;
@@ -370,9 +371,9 @@ router.get('/breakdown', requireFinancialScope(), async (req, res) => {
       case 'product':
         query = `
           SELECT op.sku AS key, COALESCE(i.name, op.sku) AS label, SUM(op.quantity * op.unit_price) AS value
-          FROM all_order_products op
-          JOIN all_orders o ON o.order_id = op.order_id
-          LEFT JOIN inventory_items i ON i.sku = op.sku
+          FROM ${L.allOrderProducts} op
+          JOIN ${L.allOrders} o ON o.order_id = op.order_id
+          LEFT JOIN ${L.inventoryItems} i ON i.sku = op.sku
           WHERE o.order_date::date BETWEEN $1 AND $2 AND o.status IN ${REVENUE_STATUSES}
           GROUP BY op.sku, i.name
         `;
@@ -380,7 +381,7 @@ router.get('/breakdown', requireFinancialScope(), async (req, res) => {
       case 'customer':
         query = `
           SELECT COALESCE(o.customer_id::text, lower(trim(o.name))) AS key, MAX(o.name) AS label, SUM(o.total_cost) AS value
-          FROM all_orders o
+          FROM ${L.allOrders} o
           WHERE o.order_date::date BETWEEN $1 AND $2 AND o.status IN ${REVENUE_STATUSES}
           GROUP BY COALESCE(o.customer_id::text, lower(trim(o.name)))
         `;
@@ -388,8 +389,8 @@ router.get('/breakdown', requireFinancialScope(), async (req, res) => {
       case 'region':
         query = `
           SELECT COALESCE(cd.region, 'Unknown') AS key, COALESCE(cd.region, 'Unknown') AS label, SUM(o.total_cost) AS value
-          FROM all_orders o
-          LEFT JOIN customer_details cd ON cd.customer_id = o.customer_id
+          FROM ${L.allOrders} o
+          LEFT JOIN ${L.customerDetails} cd ON cd.customer_id = o.customer_id
           WHERE o.order_date::date BETWEEN $1 AND $2 AND o.status IN ${REVENUE_STATUSES}
           GROUP BY COALESCE(cd.region, 'Unknown')
         `;
@@ -397,7 +398,7 @@ router.get('/breakdown', requireFinancialScope(), async (req, res) => {
       case 'payment_method':
         query = `
           SELECT COALESCE(o.payment_method, 'Unknown') AS key, COALESCE(o.payment_method, 'Unknown') AS label, SUM(o.total_cost) AS value
-          FROM all_orders o
+          FROM ${L.allOrders} o
           WHERE o.order_date::date BETWEEN $1 AND $2
           GROUP BY COALESCE(o.payment_method, 'Unknown')
         `;
@@ -405,7 +406,7 @@ router.get('/breakdown', requireFinancialScope(), async (req, res) => {
       case 'status':
         query = `
           SELECT o.status AS key, o.status AS label, SUM(o.total_cost) AS value
-          FROM all_orders o
+          FROM ${L.allOrders} o
           WHERE o.order_date::date BETWEEN $1 AND $2
           GROUP BY o.status
         `;
@@ -443,14 +444,14 @@ router.get('/operations', async (req, res) => {
           MIN(EXTRACT(EPOCH FROM (NOW() - COALESCE(status_updated_at, order_placed_at))) / 86400) AS min_age_days,
           PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (NOW() - COALESCE(status_updated_at, order_placed_at))) / 86400) AS median_age_days,
           MAX(EXTRACT(EPOCH FROM (NOW() - COALESCE(status_updated_at, order_placed_at))) / 86400) AS max_age_days
-        FROM orders
+        FROM ${L.liveOrders} orders
         WHERE status NOT IN ('Completed', 'Cancelled')
         GROUP BY status
       `),
       pool.query(`
         SELECT order_id, status, name AS customer_name,
           ROUND((EXTRACT(EPOCH FROM (NOW() - COALESCE(status_updated_at, order_placed_at))) / 86400)::numeric, 1) AS age_days
-        FROM orders
+        FROM ${L.liveOrders} orders
         WHERE status NOT IN ('Completed', 'Cancelled')
           AND COALESCE(status_updated_at, order_placed_at) <= NOW() - ($1::int * INTERVAL '1 day')
         ORDER BY age_days DESC
@@ -460,7 +461,7 @@ router.get('/operations', async (req, res) => {
         WITH transitions AS (
           SELECT order_id, old_status, new_status, updated_at,
             updated_at - LAG(updated_at) OVER (PARTITION BY order_id ORDER BY updated_at) AS duration
-          FROM order_status_history
+          FROM ${L.orderStatusHistory} order_status_history
         )
         SELECT old_status, new_status,
           COUNT(*) AS transition_count,
@@ -474,7 +475,7 @@ router.get('/operations', async (req, res) => {
         SELECT
           COUNT(*) FILTER (WHERE delivered_at IS NOT NULL AND expected_delivery IS NOT NULL) AS denominator,
           COUNT(*) FILTER (WHERE delivered_at IS NOT NULL AND expected_delivery IS NOT NULL AND delivered_at::date <= expected_delivery) AS on_time_count
-        FROM all_orders
+        FROM ${L.allOrders} all_orders
       `)
     ]);
 
@@ -527,7 +528,7 @@ router.get('/payments', requireFinancialScope(), async (req, res) => {
           COALESCE(SUM(${outstandingAmountSql('i')}) FILTER (WHERE i.is_receivable), 0) AS outstanding
         FROM (
           SELECT inv.*, ${receivableInvoiceSql('inv')} AS is_receivable
-          FROM invoices inv
+          FROM ${L.invoices} inv
           WHERE inv.status <> 'CANCELLED' AND inv.issued_at::date BETWEEN $1 AND $2
         ) i
       `, [s, e]),
@@ -535,13 +536,13 @@ router.get('/payments', requireFinancialScope(), async (req, res) => {
         SELECT
           AVG(EXTRACT(EPOCH FROM (paid_at - issued_at))) / 86400.0 AS avg_days,
           PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (paid_at - issued_at))) / 86400.0 AS median_days
-        FROM invoices
+        FROM ${L.invoices} invoices
         WHERE status = 'PAID' AND paid_at IS NOT NULL AND issued_at IS NOT NULL
           AND issued_at::date BETWEEN $1 AND $2
       `, [s, e]),
       pool.query(`
         SELECT COALESCE(payment_method, 'Unknown') AS method, COUNT(*) AS invoice_count, COALESCE(SUM(amount_paid), 0) AS amount
-        FROM invoices
+        FROM ${L.invoices} invoices
         WHERE issued_at::date BETWEEN $1 AND $2 AND status <> 'CANCELLED'
         GROUP BY COALESCE(payment_method, 'Unknown')
         ORDER BY amount DESC
@@ -552,7 +553,7 @@ router.get('/payments', requireFinancialScope(), async (req, res) => {
       pool.query(`
         SELECT invoice_number, order_id, payment_proof_uploaded_at,
           ROUND((EXTRACT(EPOCH FROM (NOW() - payment_proof_uploaded_at)) / 86400)::numeric, 1) AS age_days
-        FROM invoices
+        FROM ${L.invoices} invoices
         WHERE payment_proof_path IS NOT NULL AND status NOT IN ('PAID', 'CANCELLED')
         ORDER BY payment_proof_uploaded_at ASC
         LIMIT 100
@@ -596,8 +597,8 @@ router.get('/inventory-health', async (req, res) => {
     const result = await pool.query(`
       WITH sales AS (
         SELECT op.sku, SUM(op.quantity) AS qty_sold
-        FROM all_order_products op
-        JOIN all_orders o ON o.order_id = op.order_id
+        FROM ${L.allOrderProducts} op
+        JOIN ${L.allOrders} o ON o.order_id = op.order_id
         WHERE o.status IN ${REVENUE_STATUSES}
           AND o.order_date >= CURRENT_DATE - ($1::int * INTERVAL '1 day')
         GROUP BY op.sku
@@ -607,7 +608,7 @@ router.get('/inventory-health', async (req, res) => {
           COALESCE(s.qty_sold, 0) AS qty_sold,
           (i.quantity * i.unit_price) AS stock_value,
           (COALESCE(s.qty_sold, 0)::numeric / $1::numeric) AS daily_velocity
-        FROM inventory_items i
+        FROM ${L.inventoryItems} i
         LEFT JOIN sales s ON s.sku = i.sku
         WHERE i.is_active = true
       )
@@ -674,12 +675,12 @@ router.get('/inventory-operations', async (req, res) => {
     const [unitsReceivedR, monthlyReceivedR] = await Promise.all([
       pool.query(`
         SELECT COALESCE(SUM(quantity), 0) AS units_received
-        FROM stock_movements
+        FROM ${L.stockMovements} stock_movements
         WHERE movement_type = 'STOCK_IN' AND created_at >= NOW() - INTERVAL '30 days'
       `),
       pool.query(`
         SELECT DATE_TRUNC('month', created_at) AS month, SUM(quantity) AS units_received
-        FROM stock_movements
+        FROM ${L.stockMovements} stock_movements
         WHERE movement_type = 'STOCK_IN' AND created_at >= NOW() - INTERVAL '12 months'
         GROUP BY DATE_TRUNC('month', created_at)
         ORDER BY month ASC
@@ -740,7 +741,7 @@ router.get('/inventory-operations', async (req, res) => {
 
 // GET /api/analytics/supplier-operations
 // Backs the employee Supplier dashboard: lead-time/DIO/stockout-risk KPIs,
-// a monthly stockout-events trend (from stock_movements, the only table with
+// a monthly stockout-events trend (from ${L.stockMovements} stock_movements, the only table with
 // real history — there's no daily inventory snapshot to derive a historical
 // stockout-rate % from), inventory value by category (this schema has no
 // warehouse/location concept, so that substitutes for "by warehouse"), and a
@@ -752,15 +753,15 @@ router.get('/supplier-operations', async (req, res) => {
         WITH active_items AS (
           SELECT i.sku, i.quantity, i.unit_price, i.cost_price, i.reorder_level, i.supplier_id,
             COALESCE(i.lead_time_days, s.lead_time_days, 7) AS effective_lead_time
-          FROM inventory_items i
-          LEFT JOIN suppliers s ON s.supplier_id = i.supplier_id
+          FROM ${L.inventoryItems} i
+          LEFT JOIN ${L.suppliers} s ON s.supplier_id = i.supplier_id
           WHERE i.is_active = true
         ),
         cogs AS (
           SELECT SUM(op.quantity * COALESCE(i.cost_price, i.unit_price)) AS total_cogs_90d
-          FROM all_order_products op
-          JOIN all_orders o ON o.order_id = op.order_id
-          JOIN inventory_items i ON i.sku = op.sku
+          FROM ${L.allOrderProducts} op
+          JOIN ${L.allOrders} o ON o.order_id = op.order_id
+          JOIN ${L.inventoryItems} i ON i.sku = op.sku
           WHERE o.status IN ('Order Received', 'Completed')
             AND o.order_date >= CURRENT_DATE - INTERVAL '90 days'
         ),
@@ -781,14 +782,14 @@ router.get('/supplier-operations', async (req, res) => {
       `),
       pool.query(`
         SELECT DATE_TRUNC('month', created_at) AS month, COUNT(*) AS stockout_events
-        FROM stock_movements
+        FROM ${L.stockMovements} stock_movements
         WHERE movement_type = 'STOCK_OUT' AND new_quantity = 0 AND created_at >= NOW() - INTERVAL '12 months'
         GROUP BY DATE_TRUNC('month', created_at)
         ORDER BY month ASC
       `),
       pool.query(`
         SELECT COALESCE(category, 'Uncategorized') AS category, SUM(quantity * unit_price) AS total_value
-        FROM inventory_items
+        FROM ${L.inventoryItems} inventory_items
         WHERE is_active = true
         GROUP BY COALESCE(category, 'Uncategorized')
         ORDER BY total_value DESC
@@ -802,8 +803,8 @@ router.get('/supplier-operations', async (req, res) => {
           AVG(COALESCE(i.lead_time_days, s.lead_time_days, 7)) AS avg_lead_time,
           SUM(i.quantity * i.unit_price) AS inventory_value,
           COUNT(i.sku) FILTER (WHERE i.quantity <= COALESCE(i.reorder_level, CEIL(i.quantity * 0.2))) AS at_risk_count
-        FROM suppliers s
-        JOIN inventory_items i ON i.supplier_id = s.supplier_id AND i.is_active = true
+        FROM ${L.suppliers} s
+        JOIN ${L.inventoryItems} i ON i.supplier_id = s.supplier_id AND i.is_active = true
         GROUP BY s.supplier_id, s.name
         HAVING COUNT(i.sku) > 0
         ORDER BY inventory_value DESC
@@ -855,7 +856,7 @@ router.get('/work-queue', async (req, res) => {
       pool.query(`
         SELECT order_id, name AS customer_name,
           ROUND((EXTRACT(EPOCH FROM (NOW() - COALESCE(status_updated_at, order_placed_at))) / 86400)::numeric, 1) AS age_days
-        FROM orders
+        FROM ${L.liveOrders} orders
         WHERE status = 'To Be Packed'
         ORDER BY COALESCE(status_updated_at, order_placed_at) ASC NULLS LAST
         LIMIT 50
@@ -863,7 +864,7 @@ router.get('/work-queue', async (req, res) => {
       pool.query(`
         SELECT order_id, name AS customer_name,
           ROUND((EXTRACT(EPOCH FROM (NOW() - COALESCE(status_updated_at, order_placed_at))) / 86400)::numeric, 1) AS age_days
-        FROM orders
+        FROM ${L.liveOrders} orders
         WHERE status = 'Ready for Delivery'
         ORDER BY COALESCE(status_updated_at, order_placed_at) ASC NULLS LAST
         LIMIT 50
@@ -871,7 +872,7 @@ router.get('/work-queue', async (req, res) => {
       pool.query(`
         SELECT invoice_number, order_id,
           ROUND((EXTRACT(EPOCH FROM (NOW() - payment_proof_uploaded_at)) / 86400)::numeric, 1) AS age_days
-        FROM invoices
+        FROM ${L.invoices} invoices
         WHERE payment_proof_path IS NOT NULL AND status NOT IN ('PAID', 'CANCELLED')
         ORDER BY payment_proof_uploaded_at ASC
         LIMIT 50
@@ -948,7 +949,7 @@ router.get('/forecast/revenue', requireFinancialScope(), async (req, res) => {
       ),
       daily AS (
         SELECT order_date::date AS d, COALESCE(SUM(total_cost) FILTER (WHERE status IN ${REVENUE_STATUSES}), 0) AS revenue
-        FROM all_orders
+        FROM ${L.allOrders} all_orders
         WHERE order_date::date BETWEEN $1 AND $2
         GROUP BY order_date::date
       )
@@ -994,8 +995,8 @@ async function computeDemandForecast() {
         COALESCE(SUM(op.quantity) FILTER (WHERE o.order_date >= CURRENT_DATE - 60 AND o.order_date < CURRENT_DATE - 30), 0) AS qty_prior_30,
         COALESCE(SUM(op.quantity) FILTER (WHERE o.order_date >= CURRENT_DATE - 60), 0) AS qty_60,
         COALESCE(SUM(op.quantity), 0) AS qty_90
-      FROM all_order_products op
-      JOIN all_orders o ON o.order_id = op.order_id
+      FROM ${L.allOrderProducts} op
+      JOIN ${L.allOrders} o ON o.order_id = op.order_id
       WHERE o.status IN ${REVENUE_STATUSES}
         AND o.order_date >= CURRENT_DATE - 90
       GROUP BY op.sku
@@ -1118,26 +1119,26 @@ router.get('/insights', async (req, res) => {
         SELECT
           COALESCE(SUM(total_cost) FILTER (WHERE status IN ${REVENUE_STATUSES} AND order_date::date BETWEEN $1 AND $2), 0) AS current_revenue,
           COALESCE(SUM(total_cost) FILTER (WHERE status IN ${REVENUE_STATUSES} AND order_date::date BETWEEN $3 AND $4), 0) AS previous_revenue
-        FROM all_orders
+        FROM ${L.allOrders} all_orders
         WHERE order_date::date BETWEEN $3 AND $2
       `, [cs, ce, ps, pe]),
       pool.query(`
         WITH cur AS (
           SELECT op.sku, SUM(op.quantity * op.unit_price) AS value
-          FROM all_order_products op JOIN all_orders o ON o.order_id = op.order_id
+          FROM ${L.allOrderProducts} op JOIN ${L.allOrders} o ON o.order_id = op.order_id
           WHERE o.order_date::date BETWEEN $1 AND $2 AND o.status IN ${REVENUE_STATUSES}
           GROUP BY op.sku
         ),
         prev AS (
           SELECT op.sku, SUM(op.quantity * op.unit_price) AS value
-          FROM all_order_products op JOIN all_orders o ON o.order_id = op.order_id
+          FROM ${L.allOrderProducts} op JOIN ${L.allOrders} o ON o.order_id = op.order_id
           WHERE o.order_date::date BETWEEN $3 AND $4 AND o.status IN ${REVENUE_STATUSES}
           GROUP BY op.sku
         )
         SELECT COALESCE(cur.sku, prev.sku) AS sku, COALESCE(i.name, COALESCE(cur.sku, prev.sku)) AS name,
           COALESCE(cur.value, 0) AS current_value, COALESCE(prev.value, 0) AS previous_value
         FROM cur FULL OUTER JOIN prev ON cur.sku = prev.sku
-        LEFT JOIN inventory_items i ON i.sku = COALESCE(cur.sku, prev.sku)
+        LEFT JOIN ${L.inventoryItems} i ON i.sku = COALESCE(cur.sku, prev.sku)
         ORDER BY ABS(COALESCE(cur.value, 0) - COALESCE(prev.value, 0)) DESC
         LIMIT 1
       `, [cs, ce, ps, pe]),
@@ -1145,12 +1146,12 @@ router.get('/insights', async (req, res) => {
       pool.query(`
         SELECT invoice_number, order_id,
           EXTRACT(EPOCH FROM (NOW() - payment_proof_uploaded_at)) / 3600.0 AS age_hours
-        FROM invoices
+        FROM ${L.invoices} invoices
         WHERE payment_proof_path IS NOT NULL AND status NOT IN ('PAID', 'CANCELLED')
       `),
       pool.query(`
         SELECT order_id, name AS customer_name, (CURRENT_DATE - expected_delivery) AS days_late
-        FROM orders
+        FROM ${L.liveOrders} orders
         WHERE status NOT IN ('Completed', 'Cancelled')
           AND delivered_at IS NULL
           AND expected_delivery IS NOT NULL
@@ -1162,21 +1163,21 @@ router.get('/insights', async (req, res) => {
           COUNT(*) FILTER (WHERE order_date::date BETWEEN $1 AND $2 AND status = 'Cancelled') AS cur_cancelled,
           COUNT(*) FILTER (WHERE order_date::date BETWEEN $3 AND $4) AS trail_total,
           COUNT(*) FILTER (WHERE order_date::date BETWEEN $3 AND $4 AND status = 'Cancelled') AS trail_cancelled
-        FROM all_orders
+        FROM ${L.allOrders} all_orders
         WHERE order_date::date BETWEEN $3 AND $2
       `, [cs, ce, cts, cte]),
       pool.query(`
         WITH sales AS (
           SELECT op.sku, SUM(op.quantity) AS qty_sold
-          FROM all_order_products op JOIN all_orders o ON o.order_id = op.order_id
+          FROM ${L.allOrderProducts} op JOIN ${L.allOrders} o ON o.order_id = op.order_id
           WHERE o.status IN ${REVENUE_STATUSES} AND o.order_date >= CURRENT_DATE - 90
           GROUP BY op.sku
         )
         SELECT COALESCE(SUM(i.quantity * i.unit_price) FILTER (WHERE COALESCE(s.qty_sold, 0) = 0), 0) AS dead_stock_value
-        FROM inventory_items i LEFT JOIN sales s ON s.sku = i.sku
+        FROM ${L.inventoryItems} i LEFT JOIN sales s ON s.sku = i.sku
         WHERE i.is_active = true
       `),
-      pool.query(`SELECT COALESCE(SUM(${outstandingAmountSql('i')}), 0) AS outstanding FROM invoices i WHERE ${receivableInvoiceSql('i')}`)
+      pool.query(`SELECT COALESCE(SUM(${outstandingAmountSql('i')}), 0) AS outstanding FROM ${L.invoices} i WHERE ${receivableInvoiceSql('i')}`)
     ]);
 
     const revenueTotals = revenueTotalsR.rows[0];
@@ -1236,7 +1237,7 @@ router.get('/activity', async (req, res) => {
 
     const feedResult = await pool.query(`
       SELECT ts, actor_id, actor_kind, event_type, entity_type, entity_id, detail
-      FROM v_activity_feed
+      FROM ${L.activityFeed} v_activity_feed
       WHERE ts < $1::timestamptz
       ORDER BY ts DESC
       LIMIT $2
@@ -1251,7 +1252,7 @@ router.get('/activity', async (req, res) => {
     if (staffIds.length > 0) {
       // Never select profile_picture_data here -- it's BYTEA and would dwarf a 20-row feed.
       const namesResult = await pool.query(
-        `SELECT user_id, name FROM users WHERE user_id = ANY($1::int[])`,
+        `SELECT user_id, name FROM ${L.users} users WHERE user_id = ANY($1::int[])`,
         [staffIds]
       );
       namesResult.rows.forEach(u => namesById.set(u.user_id, u.name));
@@ -1300,7 +1301,7 @@ async function computeTeamPerformance(days, actorId = null) {
     WITH staff_events AS (
       SELECT actor_id, event_type, ts,
         ts - LAG(ts) OVER (PARTITION BY actor_id ORDER BY ts) AS gap
-      FROM v_activity_feed
+      FROM ${L.activityFeed} v_activity_feed
       WHERE actor_kind = 'staff' AND actor_id IS NOT NULL
         AND ts >= NOW() - ($1::int * INTERVAL '1 day')
         AND ($2::int IS NULL OR actor_id = $2::int)
@@ -1327,7 +1328,7 @@ async function computeTeamPerformance(days, actorId = null) {
       c.proofs_verified, c.stock_movements_recorded, c.last_action_at,
       m.median_gap_seconds
     FROM counts c
-    JOIN users u ON u.user_id = c.actor_id
+    JOIN ${L.users} u ON u.user_id = c.actor_id
     LEFT JOIN medians m ON m.actor_id = c.actor_id
     ORDER BY c.actions_performed DESC
   `, [days, actorId]);
