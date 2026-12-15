@@ -13,6 +13,7 @@ const http = require('http');
 const helmet = require('helmet');
 const compression = require('compression');
 const logger = require('./utils/logger');
+const { checkPassword } = require('./services/supabaseAuth');
 // Load settings from .env.local and/or .env (local development only;
 // on Render the values come from the service's Environment tab).
 const loadedEnvFiles = require('./config/env')();
@@ -891,30 +892,32 @@ app.post('/api/auth/login', async (req, res) => {
   }
 
   try {
-    // Get user from database
+    // Staff live in the new `staff` table; Supabase Auth holds the password.
     const result = await pool.query(
-      'SELECT * FROM users WHERE name = $1',
+      `SELECT s.id::int AS id, s.auth_user_id, s.username, s.email, s.is_active, s.avatar_url, r.code AS role
+         FROM staff s JOIN roles r ON r.id = s.role_id
+        WHERE lower(s.username) = lower($1) AND s.archived_at IS NULL`,
       [username]
     );
+    const staff = result.rows[0];
 
-    const user = result.rows[0];
-
-    if (!user) {
-      console.log('Login failed: User not found');
+    if (!staff) {
       return res.status(401).json({
         success: false,
         field: 'username',
         message: 'No employee account found with that username. Check the spelling and try again.'
       });
     }
+    if (!staff.is_active) {
+      return res.status(403).json({
+        success: false,
+        field: 'username',
+        message: 'This employee account is deactivated. Please contact an administrator.'
+      });
+    }
 
-    // Compare password
-    const validPassword = user.password_hash
-      ? await bcrypt.compare(password, user.password_hash)
-      : false;
-
-    if (!validPassword) {
-      console.log('Login failed: Invalid password');
+    const authUserId = await checkPassword(staff.email, password);
+    if (!authUserId || (staff.auth_user_id && authUserId !== staff.auth_user_id)) {
       return res.status(401).json({
         success: false,
         field: 'password',
@@ -922,36 +925,32 @@ app.post('/api/auth/login', async (req, res) => {
       });
     }
 
-    // Create JWT token
+    // Session token for this app (same shape as before, so existing routes keep working).
     const token = jwt.sign(
-      { 
-        user_id: user.user_id,
-        name: user.name,
-        role: user.role 
-      },
+      { user_id: staff.id, name: staff.username, role: staff.role },
       process.env.JWT_SECRET,
       { expiresIn: '24h' }
     );
 
-    console.log('Login successful for user:', username);
-
-    // Fire-and-forget audit write. Never awaited and never inside a transaction --
-    // a logging failure must not affect or delay the login response.
+    // Fire-and-forget: never delays or fails the login.
+    pool.query('UPDATE staff SET last_login_at = now() WHERE id = $1', [staff.id])
+      .catch(err => console.error('[login] last_login_at update failed:', err.message));
     pool.query(
-      'INSERT INTO activity_logs (user_id, activity) VALUES ($1, $2)',
-      [user.user_id, 'Logged in']
+      `INSERT INTO activity_logs (actor_type, actor_id, action, entity_type, entity_id)
+       VALUES ('staff', $1, 'Logged in', 'staff', $2)`,
+      [staff.id, String(staff.id)]
     ).catch(err => console.error('[activity_logs] login write failed:', err.message));
 
-    // Return success response with profile picture data
     res.json({
       success: true,
       token,
       user: {
-        user_id: user.user_id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        profile_picture_data: user.profile_picture_data ? user.profile_picture_data.toString('base64') : null
+        user_id: staff.id,
+        name: staff.username,
+        email: staff.email,
+        role: staff.role,
+        avatar_url: staff.avatar_url,
+        profile_picture_data: null
       }
     });
 

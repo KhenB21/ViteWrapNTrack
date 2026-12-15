@@ -193,7 +193,9 @@ async function ensureInvoiceSchema() {
 // (including ones matching no route here at all, e.g. /api/auth/login),
 // which was incorrectly 401-ing unrelated endpoints before they could reach
 // their real handler further down the middleware chain.
-router.use(async (req, res, next) => {
+// Only for this router's own paths (/api/invoices..., /api/orders/:id/invoices...),
+// so other /api requests such as /api/auth/login never wait on invoice setup.
+router.use(['/invoices', '/orders'], async (req, res, next) => {
   try {
     await ensureInvoiceSchema();
     next();
