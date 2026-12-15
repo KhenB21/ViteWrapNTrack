@@ -1,0 +1,377 @@
+/* Font Faces */
+/* @font-face {
+  font-family: "Cinzel";
+  src: url("/Assets/Fonts/Cinzel-Regular.ttf") format("truetype");
+  font-weight: normal;
+  font-style: normal;
+} */
+
+@font-face {
+  font-family: "Cinzel";
+  src: url("/Assets/Fonts/Cinzel-VariableFont_wght.ttf")
+    format("truetype");
+  font-weight: bold;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Base Styles */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+.password-container {
+  position: relative;
+}
+
+.password-input-wrapper {
+  position: relative;
+  width: 100%;
+}
+
+.password-input-wrapper input {
+  padding-right: 40px;
+  width: 100%;
+}
+
+.password-toggle {
+  position: absolute;
+  right: 12px;
+  top: 25%;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: #21258f;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 5000;
+}
+
+.password-toggle {
+  transition: none !important;
+  animation: none !important;
+}
+
+.password-input-wrapper input {
+  transition: none !important;
+}
+
+
+.password-toggle:hover {
+  color: #5a5b7f;
+}
+
+.password-toggle:disabled {
+  color: #ccc;
+  cursor: not-allowed;
+}
+
+.eye-icon {
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
+}
+
+.input-container {
+  margin-bottom: 1.5rem;
+  width: 100%;
+  position: relative;
+}
+
+.login-container {
+  position: relative;
+  width: 100%;
+  min-height: 100vh;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background-color: #f0f0f0;
+  font-family: "Cinzel", serif;
+  overflow: hidden;
+}
+
+.background-image {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background-image: url("/Assets/Images/PenseeLogos/pensee-logo-only.png");
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 0.1;
+  z-index: 0;
+}
+
+.content-wrapper {
+  display: flex;
+  width: 80%;
+  max-width: 1000px;
+  min-height: 60vh;
+  z-index: 1;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+/* Left Section */
+.left-section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 2rem;
+  background-color: #696a8f;
+  color: #ffffff;
+  text-align: center;
+}
+
+.left-section h1 {
+  font-size: clamp(1.5rem, 3vw, 2.5rem);
+  margin-bottom: 1.5rem;
+  font-weight: bold;
+}
+
+.brand-logo {
+  width: 80%;
+  max-width: 300px;
+  filter: brightness(0) invert(1);
+  margin-top: 1rem;
+}
+
+/* Right Section */
+.right-section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 2rem;
+  background-color: #ffffff;
+}
+
+.right-section h3 {
+  font-size: clamp(1.5rem, 2vw, 2rem);
+  margin-bottom: 2rem;
+  text-align: center;
+  color: #696a8f;
+}
+
+.input-container {
+  margin-bottom: 1.5rem;
+  width: 100%;
+}
+
+.input-container label {
+  display: block;
+  margin-bottom: 0.5rem;
+  color: #696a8f;
+  font-size: 0.9rem;
+}
+
+.input-container input {
+  width: 100%;
+  padding: 0.8rem 1rem;
+  border: 1px solid #ddd;
+  border-radius: 5px;
+  font-size: 1rem;
+  transition: border-color 0.3s;
+}
+
+.input-container input:focus {
+  outline: none;
+  border-color: #696a8f;
+}
+
+.login-button {
+  width: 100%;
+  padding: 0.8rem;
+  background-color: #696a8f;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  font-size: 1rem;
+  font-family: "Cinzel", serif;
+  cursor: pointer;
+  transition: background-color 0.3s;
+  margin-top: 1rem;
+}
+
+.login-button:hover {
+  background-color: #5a5b7f;
+}
+
+.forgot-password {
+  text-align: center;
+  margin-top: 1rem;
+}
+
+.forgot-password a {
+  color: #696a8f;
+  text-decoration: none;
+  font-size: 0.9rem;
+  transition: color 0.3s;
+}
+
+.forgot-password a:hover {
+  color: #5a5b7f;
+  text-decoration: underline;
+}
+
+/* Responsive Design */
+@media (max-width: 768px) {
+  .content-wrapper {
+    flex-direction: column;
+    width: 90%;
+    min-height: auto;
+  }
+
+  .left-section,
+  .right-section {
+    padding: 1.5rem;
+  }
+
+  .left-section {
+    border-radius: 12px 12px 0 0;
+  }
+
+  .right-section {
+    border-radius: 0 0 12px 12px;
+  }
+
+  .brand-logo {
+    width: 60%;
+    margin-top: 0.5rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .content-wrapper {
+    width: 95%;
+  }
+
+  .left-section h1 {
+    font-size: 1.8rem;
+  }
+
+  .right-section h3 {
+    font-size: 1.5rem;
+  }
+
+  .input-container input {
+    padding: 0.7rem;
+  }
+
+  .login-button {
+    padding: 0.7rem;
+  }
+}
+
+/* Success Animation Styles */
+.success-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background-color: rgba(0, 0, 0, 0.8);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 1000;
+  animation: fadeIn 0.3s ease-in-out;
+}
+
+.success-content {
+  background-color: white;
+  padding: 2rem;
+  border-radius: 10px;
+  text-align: center;
+  animation: scaleIn 0.3s ease-in-out;
+}
+
+.success-icon {
+  font-size: 3rem;
+  color: #4CAF50;
+  margin-bottom: 1rem;
+  animation: bounceIn 0.5s ease-in-out;
+}
+
+.success-content h2 {
+  color: #333;
+  margin-bottom: 0.5rem;
+}
+
+.success-content p {
+  color: #666;
+}
+
+.alert-message {
+  margin: 10px 0;
+  padding: 10px;
+  border-radius: 5px;
+  font-weight: 500;
+  text-align: center;
+}
+
+.alert-message.warning {
+  background-color: #fff4e5;
+  color: #9f6000;
+  border: 1px solid #ffd59e;
+}
+
+.alert-message.lockout {
+  background-color: #fdecea;
+  color: #d8000c;
+  border: 1px solid #f5c6cb;
+}
+
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes scaleIn {
+  from {
+    transform: scale(0.8);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+@keyframes bounceIn {
+  0% {
+    transform: scale(0);
+  }
+  50% {
+    transform: scale(1.2);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* Remove or override any capitalization for username input */
+#username {
+  font-family: 'Inter', Arial, Helvetica, sans-serif !important;
+  text-transform: none !important;
+  font-variant: normal !important;
+  letter-spacing: normal !important;
+}
+
+.input-container label[for="username"] {
+  text-transform: none !important;
+}

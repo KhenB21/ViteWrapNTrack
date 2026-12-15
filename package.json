@@ -1,0 +1,16 @@
+{
+  "name": "vite-wrap-n-track",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @wnt/web --filter @wnt/api dev",
+    "dev:web": "pnpm --filter @wnt/web dev",
+    "dev:api": "pnpm --filter @wnt/api dev",
+    "build": "pnpm --filter @wnt/web build",
+    "start": "pnpm --filter @wnt/api start",
+    "db:up": "docker compose up -d db"
+  }
+}

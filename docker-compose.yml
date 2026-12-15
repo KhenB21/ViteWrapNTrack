@@ -1,0 +1,13 @@
+# Local test database only. The apps run with pnpm, not Docker.
+# Start with: pnpm db:up   (then set DB_HOST=127.0.0.1 in apps/api/.env.local)
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: wnt
+      POSTGRES_PASSWORD: wnt
+      POSTGRES_DB: wrapntrack
+    ports: ["5432:5432"]
+    volumes: [db-data:/var/lib/postgresql/data]
+volumes:
+  db-data:

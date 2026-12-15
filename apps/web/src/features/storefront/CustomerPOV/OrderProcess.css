@@ -1,0 +1,312 @@
+/* Form Styles */
+.form-group {
+  margin-bottom: 1.5rem;
+}
+
+.form-control {
+  width: 100%;
+  padding: 0.75rem;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 1rem;
+  transition: border-color 0.2s ease;
+}
+
+.form-control:focus {
+  outline: none;
+  border-color: #4a90e2;
+  box-shadow: 0 0 0 2px rgba(74, 144, 226, 0.2);
+}
+
+/* Steps Styles */
+.steps-container {
+  position: relative;
+  margin-bottom: 3rem;
+}
+
+.steps-container::before {
+  content: '';
+  position: absolute;
+  top: 20px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: #e9ecef;
+  z-index: 1;
+}
+
+.step {
+  position: relative;
+  z-index: 2;
+}
+
+.step-number {
+  width: 40px;
+  height: 40px;
+  background: #4a90e2;
+  color: white;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 1rem;
+  font-weight: 600;
+}
+
+.step.active .step-number {
+  background: #357abd;
+}
+
+/* Button Styles */
+.btn {
+  padding: 0.75rem 1.5rem;
+  border: none;
+  border-radius: 4px;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.btn-primary {
+  background: #4a90e2;
+  color: white;
+}
+
+.btn-primary:hover {
+  background: #357abd;
+}
+
+/* Animation Styles */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.fade-in {
+  animation: fadeIn 0.3s ease-out;
+}
+
+/* ========================================
+   COMPREHENSIVE RESPONSIVE DESIGN
+   ======================================== */
+
+/* Tablets (768px - 1024px) */
+@media (max-width: 1024px) {
+  .steps-container {
+    padding: 0 1rem;
+  }
+  
+  .form-control {
+    font-size: clamp(0.9rem, 2vw, 1rem);
+  }
+}
+
+/* Small Tablets & Large Mobile (481px - 767px) */
+@media (max-width: 767px) {
+  .steps-container {
+    flex-direction: column;
+    padding: 0 1rem;
+  }
+
+  .step {
+    margin-bottom: 2rem;
+  }
+
+  .steps-container::before {
+    display: none;
+  }
+  
+  .form-group {
+    margin-bottom: 1.25rem;
+  }
+  
+  .form-control {
+    padding: 0.7rem;
+    font-size: clamp(0.9rem, 3.5vw, 1rem);
+    min-height: 44px;
+  }
+  
+  textarea.form-control {
+    min-height: 100px;
+  }
+  
+  .btn {
+    padding: 0.875rem 1.5rem;
+    font-size: clamp(0.9rem, 3.5vw, 1rem);
+    min-height: 48px;
+    width: 100%;
+  }
+  
+  label {
+    font-size: clamp(0.85rem, 3vw, 0.95rem);
+  }
+}
+
+/* Extra Small Mobile (320px - 480px) */
+@media (max-width: 480px) {
+  .steps-container {
+    padding: 0 0.75rem;
+  }
+  
+  .step {
+    margin-bottom: 1.5rem;
+  }
+  
+  .step-number {
+    width: 36px;
+    height: 36px;
+    font-size: 0.9rem;
+  }
+  
+  .form-group {
+    margin-bottom: 1rem;
+  }
+  
+  .form-control {
+    padding: 0.65rem;
+    font-size: clamp(0.85rem, 4vw, 0.95rem);
+    min-height: 44px;
+  }
+  
+  select.form-control {
+    padding-right: 2rem;
+    background-position: right 0.75rem center;
+  }
+  
+  textarea.form-control {
+    min-height: 90px;
+  }
+  
+  .btn {
+    padding: 0.875rem 1.25rem;
+    font-size: clamp(0.85rem, 4vw, 0.95rem);
+    min-height: 48px;
+    width: 100%;
+  }
+  
+  label {
+    font-size: clamp(0.8rem, 3.5vw, 0.9rem);
+    margin-bottom: 0.4rem;
+  }
+  
+  .invalid-feedback {
+    font-size: clamp(0.75rem, 3vw, 0.8rem);
+  }
+}
+
+/* Touch-friendly adjustments */
+@media (hover: none) and (pointer: coarse) {
+  .form-control,
+  .btn {
+    min-height: 48px;
+  }
+  
+  select.form-control {
+    min-height: 48px;
+  }
+}
+
+/* Custom Select Styles */
+select.form-control {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='%236c757d' viewBox='0 0 16 16'%3E%3Cpath d='M7.247 11.14L2.451 5.658C1.885 5.013 2.345 4 3.204 4h9.592a1 1 0 0 1 .753 1.659l-4.796 5.48a1 1 0 0 1-1.506 0z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 1rem center;
+  padding-right: 2.5rem;
+}
+
+/* Textarea Styles */
+textarea.form-control {
+  min-height: 120px;
+  resize: vertical;
+}
+
+/* Label Styles */
+label {
+  display: block;
+  margin-bottom: 0.5rem;
+  font-weight: 500;
+  color: #2c3e50;
+}
+
+/* Error States */
+.form-control.is-invalid {
+  border-color: #dc3545;
+}
+
+.invalid-feedback {
+  display: none;
+  color: #dc3545;
+  font-size: 0.875rem;
+  margin-top: 0.25rem;
+}
+
+.form-control.is-invalid + .invalid-feedback {
+  display: block;
+}
+
+
+.packagingOptions:hover {
+  transform: scale(1.05);
+  border-color: #696a8f;
+}
+/* ── Modern date picker ───────────────────────────────────────────────────── */
+.op-date-input {
+  position: relative;
+  width: 100%;
+}
+
+.op-date-input input[type="date"] {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1.5px solid #e0e0e0;
+  border-radius: 10px;
+  font-size: 15px;
+  font-family: inherit;
+  color: #2c3e50;
+  background: #fff;
+  accent-color: #696a8f;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.op-date-input input[type="date"]:hover {
+  border-color: #b8b8cf;
+}
+
+.op-date-input input[type="date"]:focus {
+  outline: none;
+  border-color: #696a8f;
+  box-shadow: 0 0 0 3px rgba(105, 106, 143, 0.15);
+}
+
+.op-date-input input[type="date"].op-date-error {
+  border-color: #b0413e;
+}
+
+.op-date-input input[type="date"].op-date-error:focus {
+  box-shadow: 0 0 0 3px rgba(176, 65, 62, 0.15);
+}
+
+/* WebKit's built-in calendar icon — recolor to match the theme instead of
+   the default black/gray, and give it a bit more click area. */
+.op-date-input input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: invert(38%) sepia(9%) saturate(1116%) hue-rotate(202deg) brightness(90%) contrast(88%);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 6px;
+  transition: background 0.15s ease;
+}
+
+.op-date-input input[type="date"]::-webkit-calendar-picker-indicator:hover {
+  background: #f0f0f5;
+}

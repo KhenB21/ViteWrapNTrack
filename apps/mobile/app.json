@@ -1,0 +1,60 @@
+{
+  "expo": {
+    "name": "Wrap N Track",
+    "slug": "wrapntrack",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./src/Images/Logo/pensee-logo-square.png",
+    "userInterfaceStyle": "light",
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Wrap N Track to scan product barcode and QR labels.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./src/Images/Logo/pensee-logo-square.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#ffffff"
+        }
+      ],
+      "expo-asset",
+      "expo-sharing"
+    ],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.wrapntrack.mobile"
+    },
+    "android": {
+      "package": "com.wrapntrack.mobile",
+      "permissions": [
+        "android.permission.CAMERA"
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./src/Images/Logo/pensee-logo-square.png",
+        "backgroundColor": "#FFFFFF"
+      },
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      ]
+    },
+    "web": {
+      "favicon": "./src/Images/Logo/pensee-logo-square.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "0ae6d83d-ba48-4f8b-a6b2-9c16e226076e"
+      }
+    },
+    "owner": "khenbolima"
+  }
+}

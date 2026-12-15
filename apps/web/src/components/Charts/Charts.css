@@ -1,0 +1,95 @@
+/* Accessible data-table fallback shown below charts for keyboard/screen reader users */
+.chart-a11y-table {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.chart-a11y-table summary {
+  cursor: default;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted, #f1f5f9);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  user-select: none;
+}
+
+/* Always expanded (see `open` attr on <details>) — hide the collapse triangle
+   so it doesn't look like an interactive toggle it no longer is. */
+.chart-a11y-table summary::-webkit-details-marker {
+  display: none;
+}
+
+.chart-a11y-table summary {
+  list-style: none;
+}
+
+.chart-a11y-table table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.chart-a11y-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.chart-a11y-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+}
+
+.chart-a11y-table tr:last-child td {
+  border-bottom: none;
+}
+
+.chart-a11y-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Daily/Weekly/Monthly toggle (TrendChart) ────────────────────────────── */
+.chart-granularity-toggle {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.chart-granularity-btn {
+  background: var(--surface-muted, #f1f5f9);
+  border: 1px solid transparent;
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.chart-granularity-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.chart-granularity-btn.active {
+  background: var(--brand);
+  color: #fff;
+  font-weight: 600;
+}
