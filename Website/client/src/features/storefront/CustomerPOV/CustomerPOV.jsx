@@ -6,13 +6,13 @@ import './CustomerPOV.css';
 import CarloPreview  from './CarloPreview';
 import EricMarielPreview from './EricMarielPreview';
 import DanielPreview from './DanielPreview';
+import { coverSrc } from '../../../lib/images';
 
 // You can edit this intro text to match your brand
 const introText = `Whether you're a "Type A" kind of couple who likes to oversee and cover every angle of the wedding, or the chill type who wholeheartedly trusts suppliers, you can be certain of one thing: you can let your hair down with us.\n\nWe do more than just sourcing, arranging, and delivering gift boxes—there's artistry involved. From packaging to personalized letter cards, we leave no stone unturned.\n\nNicholas Sparks once said, "Every great love starts with a great story." Allow us to weave yours into curated gift boxes.`;
 
 function getImgSrc(bundle) {
-  if (!bundle.cover_image) return null;
-  return `data:${bundle.cover_image_mime || 'image/jpeg'};base64,${bundle.cover_image}`;
+  return coverSrc(bundle);
 }
 
 export default function CustomerPOV() {

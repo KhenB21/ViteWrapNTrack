@@ -5,6 +5,7 @@ import withEmployeeAuth from '../../../components/withEmployeeAuth';
 import api from '../../../lib/api';
 import { useConfirm } from '../../../context/ConfirmContext';
 import './ShowcaseGallery.css';
+import { coverSrc, imageSrc } from '../../../lib/images';
 
 const CATEGORIES  = ['wedding', 'corporate', 'bespoke'];
 const EMPTY_FORM  = { title: '', description: '', category: 'wedding' };
@@ -13,12 +14,10 @@ const ALLOWED_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
 const MAX_GALLERY = 10;
 
 function buildImgSrc(bundle) {
-  if (!bundle?.cover_image) return null;
-  return `data:${bundle.cover_image_mime || 'image/jpeg'};base64,${bundle.cover_image}`;
+  return coverSrc(bundle);
 }
 function buildGalSrc(img) {
-  if (!img?.image_data) return null;
-  return `data:${img.image_mime || 'image/jpeg'};base64,${img.image_data}`;
+  return imageSrc(img);
 }
 
 function ShowcaseGallery() {
@@ -589,7 +588,7 @@ function ShowcaseGallery() {
                     {bundles.map(b => (
                       <tr key={b.id} className={b.is_active ? '' : 'sg-row--inactive'}>
                         <td>
-                          {b.cover_image
+                          {buildImgSrc(b)
                             ? <img src={buildImgSrc(b)} alt={b.title} className="sg-thumb" />
                             : <div className="sg-thumb-placeholder">No img</div>
                           }

@@ -18,3 +18,11 @@ export function avatarSrc(user) {
   const b64 = user.profile_picture_data || user.profile_picture_base64;
   return b64 ? `data:image/jpeg;base64,${b64}` : null;
 }
+
+// Showcase bundle cover: the Cloudinary link (cover_image_url) or an old base64 cover.
+export function coverSrc(bundle) {
+  if (!bundle) return null;
+  const url = bundle.cover_image_url;
+  if (url) return url.startsWith('/') ? `${api.defaults.baseURL || ''}${url}` : url;
+  return bundle.cover_image ? `data:${bundle.cover_image_mime || 'image/jpeg'};base64,${bundle.cover_image}` : null;
+}

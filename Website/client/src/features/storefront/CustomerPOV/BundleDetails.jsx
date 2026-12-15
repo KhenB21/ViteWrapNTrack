@@ -5,6 +5,7 @@ import { useAuth } from '../../../context/AuthContext';
 import api from '../../../lib/api';
 import './CustomerPOV.css';
 import './BundleDetails.css';
+import { coverSrc, imageSrc } from '../../../lib/images';
 
 const LENS_SIZE   = 180;   // px — diameter of the magnifier circle
 const ZOOM_FACTOR = 9.8;   // how many times the image is magnified
@@ -290,16 +291,16 @@ function BundleDetails() {
 
   // All images: cover first, then gallery
   const allImages = [];
-  if (bundle?.cover_image) {
+  if (coverSrc(bundle)) {
     allImages.push({
-      src:   `data:${bundle.cover_image_mime || 'image/jpeg'};base64,${bundle.cover_image}`,
+      src:   coverSrc(bundle),
       label: bundle.title
     });
   }
   galleryImages.forEach((img, i) => {
-    if (img.image_data) {
+    if (imageSrc(img)) {
       allImages.push({
-        src:   `data:${img.image_mime || 'image/jpeg'};base64,${img.image_data}`,
+        src:   imageSrc(img),
         label: `Gallery photo ${i + 1}`
       });
     }

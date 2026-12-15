@@ -4,6 +4,7 @@ import TopbarCustomer from '../../../components/TopbarCustomer';
 import api from '../../../lib/api';
 import './CustomerPOV.css';
 import './ShowcasePreview.css';
+import { coverSrc } from '../../../lib/images';
 
 export default function ShowcasePreview() {
   const { id } = useParams();
@@ -19,9 +20,7 @@ export default function ShowcasePreview() {
       .finally(() => setLoading(false));
   }, [id]);
 
-  const imgSrc = bundle?.cover_image
-    ? `data:${bundle.cover_image_mime || 'image/jpeg'};base64,${bundle.cover_image}`
-    : null;
+  const imgSrc = coverSrc(bundle);
 
   if (loading) {
     return (
