@@ -3,7 +3,8 @@ const router = express.Router();
 // Central pool
 const pool = require('../config/db');
 const jwt = require('jsonwebtoken');
-const bcrypt = require('bcrypt');
+const L = require('../db/legacy');
+const { saveDefaultAddress, splitAddress } = require('../services/customers');
 const requireRole = require('../middleware/requireRole');
 // dotenv is loaded once at startup in index.js — no second call needed here.
 
@@ -16,29 +17,6 @@ const STAFF_CUSTOMER_ROLES = [
   'assistant_sales',
   'social_media_manager',
 ];
-
-let customerSchemaReady = false;
-
-async function ensureCustomerSchema() {
-  if (customerSchemaReady) return;
-
-  await pool.query(`
-    ALTER TABLE customer_details
-      ADD COLUMN IF NOT EXISTS telephone VARCHAR(30),
-      ADD COLUMN IF NOT EXISTS cellphone VARCHAR(30),
-      ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'active',
-      ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-  `);
-
-  await pool.query(`
-    UPDATE customer_details
-    SET cellphone = COALESCE(NULLIF(cellphone, ''), phone_number)
-    WHERE (cellphone IS NULL OR cellphone = '') AND phone_number IS NOT NULL;
-  `);
-
-  customerSchemaReady = true;
-}
 
 const normalizePhone = (value) => String(value || '').replace(/[^\d+]/g, '');
 const isValidEmail = (value) => !value || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
@@ -75,294 +53,168 @@ const verifyToken = (req, res, next) => {
 
 // Apply authentication middleware to all routes
 router.use(verifyToken);
-router.use(async (req, res, next) => {
-  try {
-    await ensureCustomerSchema();
-    next();
-  } catch (error) {
-    console.error('Error preparing customer schema:', error);
-    res.status(500).json({ error: 'Failed to prepare customer module' });
-  }
-});
 router.use(requireRole(STAFF_CUSTOMER_ROLES));
 
-// Get all customers
+// Stored as 'Active' / 'Inactive'; the web app uses lower case.
+const toStatus = (s) => (String(s || 'active').toLowerCase() === 'inactive' ? 'Inactive' : 'Active');
+
+// Orders per customer (archived ones included), same totals as before.
+const ORDER_STATS = `
+  LEFT JOIN LATERAL (
+    SELECT COUNT(*)::int AS order_count,
+           (ARRAY_AGG(o.status ORDER BY o.order_date DESC NULLS LAST))[1] AS latest_order_status,
+           MAX(o.order_date) AS latest_order_date,
+           COALESCE(SUM(o.total_cost), 0) AS total_spent
+    FROM ${L.orders} o WHERE o.customer_id = cd.customer_id
+  ) stats ON true`;
+
+const customerById = (id) => pool.query(`SELECT cd.* FROM ${L.customerDetails} cd WHERE cd.customer_id = $1`, [id]);
+
 router.get('/', async (req, res) => {
   try {
     const result = await pool.query(`
-      SELECT
-        cd.*,
-        COALESCE(cd.cellphone, cd.phone_number) AS cellphone,
-        cd.telephone,
-        COALESCE(cd.status, 'active') AS status,
-        COALESCE(active_orders.order_count, 0) + COALESCE(history_orders.order_count, 0) AS order_count,
-        COALESCE(active_orders.latest_order_status, history_orders.latest_order_status) AS latest_order_status,
-        COALESCE(active_orders.latest_order_date, history_orders.latest_order_date) AS latest_order_date,
-        COALESCE(active_orders.total_spent, 0) + COALESCE(history_orders.total_spent, 0) AS total_spent
-      FROM customer_details cd
-      LEFT JOIN LATERAL (
-        SELECT
-          COUNT(*)::int AS order_count,
-          (ARRAY_AGG(o.status::text ORDER BY o.order_date DESC NULLS LAST))[1] AS latest_order_status,
-          MAX(o.order_date) AS latest_order_date,
-          COALESCE(SUM(o.total_cost), 0) AS total_spent
-        FROM orders o
-        WHERE o.customer_id = cd.customer_id OR LOWER(o.email_address) = LOWER(cd.email_address)
-      ) active_orders ON true
-      LEFT JOIN LATERAL (
-        SELECT
-          COUNT(*)::int AS order_count,
-          (ARRAY_AGG(oh.status ORDER BY oh.order_date DESC NULLS LAST))[1] AS latest_order_status,
-          MAX(oh.order_date) AS latest_order_date,
-          COALESCE(SUM(oh.total_cost), 0) AS total_spent
-        FROM order_history oh
-        WHERE oh.customer_id = cd.customer_id OR LOWER(oh.email_address) = LOWER(cd.email_address)
-      ) history_orders ON true
-      WHERE COALESCE(cd.status, 'active') <> 'deleted'
-      ORDER BY cd.customer_id DESC
-    `);
+      SELECT cd.*, COALESCE(stats.order_count, 0) AS order_count, stats.latest_order_status,
+             stats.latest_order_date, COALESCE(stats.total_spent, 0) AS total_spent
+      FROM ${L.customerDetails} cd ${ORDER_STATS}
+      WHERE cd.archived_at IS NULL
+      ORDER BY cd.customer_id DESC`);
     res.json(result.rows);
   } catch (err) {
-    console.error('Error fetching customers:', err);
+    console.error('List customers:', err.message);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// Add a new customer
+async function findDuplicate(email, mobile, exceptId = 0) {
+  const { rows } = await pool.query(`
+    SELECT id FROM customers
+    WHERE id <> $3 AND (lower(email) = lower($1)
+       OR regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = regexp_replace($2, '[^0-9]', '', 'g'))
+    LIMIT 1`, [email, mobile, exceptId]);
+  return rows.length > 0;
+}
+
+function validate(body) {
+  const { name, cellphone, phone_number, email_address, address } = body;
+  const mobile = cellphone || phone_number;
+  if (!name || !email_address || !mobile || !address) return 'Full name, email, cellphone, and shipping address are required';
+  if (!isValidEmail(email_address)) return 'Invalid email address';
+  if (!isValidPhilippineMobile(mobile)) return 'Cellphone must use Philippine format (+63 or 09)';
+  return null;
+}
+
 router.post('/', async (req, res) => {
-  const { name, telephone, cellphone, phone_number, email_address, address, status = 'active' } = req.body;
+  const problem = validate(req.body);
+  if (problem) return res.status(400).json({ error: problem });
+  const { name, telephone, cellphone, phone_number, email_address, address, status } = req.body;
   const mobile = cellphone || phone_number;
-  
-  if (!name || !email_address || !mobile || !address) {
-    return res.status(400).json({ error: 'Full name, email, cellphone, and shipping address are required' });
-  }
-  if (!isValidEmail(email_address)) {
-    return res.status(400).json({ error: 'Invalid email address' });
-  }
-  if (!isValidPhilippineMobile(mobile)) {
-    return res.status(400).json({ error: 'Cellphone must use Philippine format (+63 or 09)' });
-  }
-
+  const client = await pool.connect();
   try {
-    const duplicate = await pool.query(`
-      SELECT customer_id FROM customer_details
-      WHERE LOWER(email_address) = LOWER($1)
-         OR regexp_replace(COALESCE(cellphone, phone_number, ''), '[^0-9]', '', 'g') = regexp_replace($2, '[^0-9]', '', 'g')
-      LIMIT 1
-    `, [email_address, mobile]);
-    if (duplicate.rows.length) {
+    if (await findDuplicate(email_address, mobile)) {
       return res.status(400).json({ error: 'A customer with the same email or cellphone already exists' });
     }
-
-    const baseUsername = String(email_address)
-      .split('@')[0]
-      .replace(/[^a-zA-Z0-9_]/g, '_')
-      .slice(0, 20) || `customer_${Date.now()}`;
-    let username = baseUsername;
-    let suffix = 1;
-
-    while (true) {
-      const usernameCheck = await pool.query(
-        'SELECT customer_id FROM customer_details WHERE username = $1',
-        [username]
-      );
-      if (usernameCheck.rows.length === 0) break;
-      username = `${baseUsername.slice(0, 16)}_${suffix}`;
-      suffix += 1;
-    }
-
-    const passwordHash = await bcrypt.hash(`Temp${Date.now()}!`, 10);
-    const result = await pool.query(
-      `INSERT INTO customer_details (username, name, phone_number, telephone, cellphone, email_address, address, password_hash, is_verified, status, updated_at) 
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW()) RETURNING *`,
-      [username, name, mobile, telephone || null, mobile, email_address, address, passwordHash, true, status]
-    );
-    res.status(201).json(result.rows[0]);
+    await client.query('BEGIN');
+    // Added by staff: no online login (they can sign up later with the same email).
+    const made = await client.query(
+      `INSERT INTO customers (full_name, email, phone, telephone, status) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [name, email_address, mobile, telephone || null, toStatus(status)]);
+    await saveDefaultAddress(made.rows[0].id, splitAddress(address), client);
+    await client.query('COMMIT');
+    res.status(201).json((await customerById(made.rows[0].id)).rows[0]);
   } catch (err) {
-    if (err.code === '23505') { // Unique violation
-      res.status(400).json({ error: 'Email already exists' });
-    } else {
-      console.error(err);
-      res.status(500).json({ error: 'Internal server error' });
-    }
+    await client.query('ROLLBACK').catch(() => {});
+    if (err.code === '23505') return res.status(400).json({ error: 'Email already exists' });
+    console.error('Create customer:', err.message);
+    res.status(500).json({ error: 'Internal server error' });
+  } finally {
+    client.release();
   }
 });
 
-// Edit a customer
 router.put('/:id', async (req, res) => {
+  const problem = validate(req.body);
+  if (problem) return res.status(400).json({ error: problem });
   const { id } = req.params;
-  const { name, telephone, cellphone, phone_number, email_address, address, status = 'active' } = req.body;
+  const { name, telephone, cellphone, phone_number, email_address, address, status } = req.body;
   const mobile = cellphone || phone_number;
-
-  if (!name || !email_address || !mobile || !address) {
-    return res.status(400).json({ error: 'Full name, email, cellphone, and shipping address are required' });
-  }
-  if (!isValidEmail(email_address)) {
-    return res.status(400).json({ error: 'Invalid email address' });
-  }
-  if (!isValidPhilippineMobile(mobile)) {
-    return res.status(400).json({ error: 'Cellphone must use Philippine format (+63 or 09)' });
-  }
-
+  const client = await pool.connect();
   try {
-    const duplicate = await pool.query(`
-      SELECT customer_id FROM customer_details
-      WHERE customer_id <> $3
-        AND (
-          LOWER(email_address) = LOWER($1)
-          OR regexp_replace(COALESCE(cellphone, phone_number, ''), '[^0-9]', '', 'g') = regexp_replace($2, '[^0-9]', '', 'g')
-        )
-      LIMIT 1
-    `, [email_address, mobile, id]);
-    if (duplicate.rows.length) {
+    if (await findDuplicate(email_address, mobile, id)) {
       return res.status(400).json({ error: 'A customer with the same email or cellphone already exists' });
     }
-
-    const result = await pool.query(
-      `UPDATE customer_details 
-       SET name = $1,
-           phone_number = $2,
-           telephone = $3,
-           cellphone = $4,
-           email_address = $5,
-           address = $6,
-           status = $7,
-           updated_at = NOW()
-       WHERE customer_id = $8 RETURNING *`,
-      [name, mobile, telephone || null, mobile, email_address, address, status, id]
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Customer not found' });
+    const current = await client.query('SELECT auth_user_id, email FROM customers WHERE id = $1', [id]);
+    if (!current.rows.length) return res.status(404).json({ error: 'Customer not found' });
+    await client.query('BEGIN');
+    await client.query(
+      `UPDATE customers SET full_name = $1, phone = $2, telephone = $3, email = $4, status = $5 WHERE id = $6`,
+      [name, mobile, telephone || null, email_address, toStatus(status), id]);
+    // Replace the address parts with the new one-line address.
+    await client.query('DELETE FROM customer_addresses WHERE customer_id = $1 AND is_default', [id]);
+    await saveDefaultAddress(id, splitAddress(address), client);
+    if (current.rows[0].auth_user_id && current.rows[0].email.toLowerCase() !== email_address.toLowerCase()) {
+      await require('../services/supabaseAuth').setEmail(current.rows[0].auth_user_id, email_address);
     }
-
-    res.json(result.rows[0]);
+    await client.query('COMMIT');
+    res.json((await customerById(id)).rows[0]);
   } catch (err) {
-    if (err.code === '23505') { // Unique violation
-      res.status(400).json({ error: 'Email already exists' });
-    } else {
-      console.error(err);
-      res.status(500).json({ error: 'Internal server error' });
-    }
+    await client.query('ROLLBACK').catch(() => {});
+    if (err.code === '23505') return res.status(400).json({ error: 'Email already exists' });
+    console.error('Update customer:', err.message);
+    res.status(500).json({ error: 'Internal server error' });
+  } finally {
+    client.release();
   }
 });
 
-// Deactivate a customer
+// "Delete" only deactivates, as before.
 router.delete('/:id', async (req, res) => {
-  const { id } = req.params;
-
   try {
-    const result = await pool.query(
-      `UPDATE customer_details
-       SET status = 'inactive', updated_at = NOW()
-       WHERE customer_id = $1 RETURNING *`,
-      [id]
-    );
-    
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Customer not found' });
-    }
-    res.json({ message: 'Customer deactivated successfully', customer: result.rows[0] });
+    const { rows } = await pool.query(`UPDATE customers SET status = 'Inactive' WHERE id = $1 RETURNING id`, [req.params.id]);
+    if (!rows.length) return res.status(404).json({ error: 'Customer not found' });
+    res.json({ message: 'Customer deactivated successfully', customer: (await customerById(req.params.id)).rows[0] });
   } catch (err) {
-    console.error(err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// Get customer by email
 router.get('/email/:email', async (req, res) => {
   try {
-    const { email } = req.params;
-    console.log('Fetching customer details for email:', email);
-    
-    const result = await pool.query(
-      'SELECT customer_id, name, email_address, phone_number, telephone, COALESCE(cellphone, phone_number) AS cellphone, address, company, notes, status FROM customer_details WHERE email_address = $1',
-      [email]
-    );
-
-    if (result.rows.length === 0) {
-      console.log('No customer found with email:', email);
-      return res.status(404).json({
-        success: false,
-        message: 'Customer not found'
-      });
-    }
-
-    const customer = result.rows[0];
-    console.log('Found customer:', customer);
-    
-    res.json({
-      success: true,
-      ...customer
-    });
+    const { rows } = await pool.query(
+      `SELECT cd.customer_id, cd.name, cd.email_address, cd.phone_number, cd.telephone, cd.cellphone, cd.address,
+              NULL AS company, NULL AS notes, cd.status
+       FROM ${L.customerDetails} cd WHERE lower(cd.email_address) = lower($1)`, [req.params.email]);
+    if (!rows.length) return res.status(404).json({ success: false, message: 'Customer not found' });
+    res.json({ success: true, ...rows[0] });
   } catch (error) {
-    console.error('Error fetching customer details:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch customer details'
-    });
+    res.status(500).json({ success: false, message: 'Failed to fetch customer details' });
   }
 });
 
-// Get customer by ID
 router.get('/:id', async (req, res) => {
-  const { id } = req.params;
-
   try {
-    const result = await pool.query(
-      `SELECT
-         cd.*,
-         COALESCE(cd.cellphone, cd.phone_number) AS cellphone,
-         cd.telephone
-       FROM customer_details cd
-       WHERE cd.customer_id = $1`,
-      [id]
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Customer not found' });
-    }
-
-    res.json(result.rows[0]);
+    const { rows } = await customerById(req.params.id);
+    if (!rows.length) return res.status(404).json({ error: 'Customer not found' });
+    res.json(rows[0]);
   } catch (err) {
-    console.error('Error fetching customer:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// Get customer order history and ongoing orders
 router.get('/:id/orders', async (req, res) => {
-  const { id } = req.params;
-
   try {
-    const customerResult = await pool.query('SELECT * FROM customer_details WHERE customer_id = $1', [id]);
-    if (customerResult.rows.length === 0) {
-      return res.status(404).json({ error: 'Customer not found' });
-    }
-
-    const customer = customerResult.rows[0];
-    const activeOrders = await pool.query(`
-      SELECT order_id, order_date, expected_delivery, status, total_cost, shipping_address
-      FROM orders
-      WHERE customer_id = $1 OR LOWER(email_address) = LOWER($2)
-      ORDER BY order_date DESC NULLS LAST
-    `, [id, customer.email_address]);
-    const historyOrders = await pool.query(`
-      SELECT order_id, order_date, expected_delivery, status, total_cost, shipping_address
-      FROM order_history
-      WHERE customer_id = $1 OR LOWER(email_address) = LOWER($2)
-      ORDER BY order_date DESC NULLS LAST
-    `, [id, customer.email_address]);
-
+    const exists = await pool.query('SELECT 1 FROM customers WHERE id = $1', [req.params.id]);
+    if (!exists.rows.length) return res.status(404).json({ error: 'Customer not found' });
+    const { rows } = await pool.query(
+      `SELECT o.order_id, o.order_date, o.expected_delivery, o.status, o.total_cost, o.shipping_address, o.is_archived
+       FROM ${L.orders} o WHERE o.customer_id = $1 ORDER BY o.order_date DESC NULLS LAST`, [req.params.id]);
     res.json({
       success: true,
-      ongoing: activeOrders.rows,
-      history: historyOrders.rows,
+      ongoing: rows.filter((o) => !o.is_archived),
+      history: rows.filter((o) => o.is_archived),
     });
   } catch (err) {
-    console.error('Error fetching customer orders:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-module.exports = router; 
+module.exports = router;
