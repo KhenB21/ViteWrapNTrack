@@ -299,10 +299,10 @@ app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 // Routes
 // Staff sign-up, my account, staff list, forgot password (moved out of this file)
 app.use('/api', require('./routes/staffAccount'));
+app.use('/api/customers', otpRouter);      // order codes: /api/customers/send-otp, /verify-otp (before the staff-only routes)
 app.use('/api/customers', customersRouter);
 // OTP routes: new canonical path /api/otp plus legacy /api/customers for backward compatibility
 app.use('/api/otp', otpRouter);            // new preferred mount
-app.use('/api/customers', otpRouter);      // legacy alias (remove after frontend fully migrated)
 app.use('/api/suppliers', suppliersRouter);
 app.use('/api/orders', ordersRouter);
 app.use('/api/supplier-orders', supplierOrdersRouter);
