@@ -4,11 +4,13 @@
 //   2. with --sample, loads made-up test data from db/seed/sample_data.sql (once)
 //   3. creates the Admin staff account in Supabase Auth and links it to the staff table
 //
-// Usage (from the repo root):  pnpm db:setup            or   pnpm db:setup -- --sample
+// Usage (from the repo root):  pnpm db:setup   or   pnpm db:setup:sample
+// Add --reset-empty only to clear EMPTY leftover tables from a brand-new database.
 // Needs in Website/server/.env.local: DB_*, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
 // ADMIN_USERNAME, ADMIN_EMAIL, ADMIN_PASSWORD. Never point it at the stable database.
 const fs = require('fs');
 const path = require('path');
+process.env.WNT_ALLOW_SCHEMA_CHANGES = '1'; // this script is the one place that changes the schema
 require('../config/env')();
 const pool = require('../config/db');
 const { createClient } = require('@supabase/supabase-js');
@@ -45,6 +47,34 @@ async function migrate() {
       );
       if (old.rows.length) {
         throw new Error('This database has the OLD Wrap-N-Track tables. Point DB_* at the new Supabase project.');
+      }
+    }
+
+    // Tables left by the old server code (e.g. if `pnpm dev` ran before setup).
+    // They are only removed when every one of them is empty and --reset-empty is given.
+    if (done.size === 0) {
+      const leftovers = (await client.query(
+        `SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations' ORDER BY 1`
+      )).rows.map((r) => r.tablename);
+      if (leftovers.length) {
+        const withRows = [];
+        for (const t of leftovers) {
+          const { rows } = await client.query(`SELECT EXISTS (SELECT 1 FROM public."${t.replace(/"/g, '""')}") AS has_rows`);
+          if (rows[0].has_rows) withRows.push(t);
+        }
+        if (withRows.length) {
+          throw new Error(`This database already has tables with data (${withRows.join(', ')}). Nothing was changed.`);
+        }
+        if (!process.argv.includes('--reset-empty')) {
+          throw new Error(
+            `This new database has ${leftovers.length} empty leftover table(s): ${leftovers.join(', ')}.\n` +
+            'They hold no data. Run again with --reset-empty to remove them and continue.'
+          );
+        }
+        for (const t of leftovers) {
+          await client.query(`DROP TABLE IF EXISTS public."${t.replace(/"/g, '""')}" CASCADE`);
+        }
+        console.log(`Removed ${leftovers.length} empty leftover table(s): ${leftovers.join(', ')}`);
       }
     }
 

@@ -56,4 +56,6 @@ if (!useSsl) {
   console.log("[DB] SSL enabled.");
 }
 
+require("./schemaGuard")(pool);
+
 module.exports = pool;
