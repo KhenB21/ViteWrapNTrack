@@ -1,14 +1,15 @@
 // Central API / WebSocket configuration.
 // Task: Use REACT_APP_API_URL or fall back to the Render backend.
 // Removed legacy auto same-origin fallback logic to enforce explicit backend usage.
-const FALLBACK_API = 'https://api.wrapntrack.xyz';
+// Empty = same site (dev server proxy). Never the old live server.
+const FALLBACK_API = '';
 const API_URL = import.meta.env.VITE_API_URL || FALLBACK_API;
 
 // WebSocket: allow override, else derive from API host.
 let WS_URL = import.meta.env.VITE_WS_URL;
 if (!WS_URL) {
   try {
-    const apiHost = new URL(API_URL);
+    const apiHost = new URL(API_URL || window.location.origin);
     const wsScheme = apiHost.protocol === 'https:' ? 'wss:' : 'ws:';
     WS_URL = `${wsScheme}//${apiHost.host}`;
   } catch (e) {

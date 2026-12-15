@@ -1,5 +1,6 @@
 import React from 'react';
 import './Notifications.css';
+import { imageSrc } from '../../lib/images';
 
 export default function Notifications({ isOpen, onClose, notifications = [] }) {
   if (!isOpen) return null;
@@ -15,9 +16,9 @@ export default function Notifications({ isOpen, onClose, notifications = [] }) {
           {notifications.length > 0 ? (
             notifications.map((notification, index) => (
               <div key={index} className="notification-item" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                {notification.image_data ? (
+                {imageSrc(notification) ? (
                   <img 
-                    src={`data:image/jpeg;base64,${notification.image_data}`} 
+                    src={imageSrc(notification)} 
                     alt={notification.name} 
                     style={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 4 }}
                     onError={e => { e.target.onerror = null; e.target.src = 'https://via.placeholder.com/40'; }}

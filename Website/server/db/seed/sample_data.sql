@@ -9,15 +9,15 @@ INSERT INTO suppliers (company_name, contact_person, email, mobile, street, bara
 INSERT INTO products (sku, barcode, name, description, category_id, supplier_id, uom, cost_price, selling_price, reorder_level, stock_on_hand, is_expirable, expires_on, shown_in_shop)
 SELECT v.sku, v.barcode, v.name, v.description, c.id, s.id, v.uom, v.cost, v.price, v.reorder, v.stock, v.expirable, v.expires::date, v.shop
 FROM (VALUES
-  ('PKG-001', '4800000000011', 'Kraft Gift Box (Medium)',   'Rigid kraft box with lid, 25 x 20 x 10 cm', 'packaging',            'Sample Paper & Boxes Co.', 'pc',     45.00,  90.00, 20, 120, false, NULL,         true),
-  ('PKG-002', '4800000000028', 'Satin Ribbon (Ivory)',      '1 inch satin ribbon, 10 m roll',            'packaging',            'Sample Paper & Boxes Co.', 'roll',   35.00,  70.00, 10,  40, false, NULL,         true),
-  ('BEV-001', '4800000000035', 'Single-Origin Drip Coffee', 'Box of 5 drip bags, medium roast',          'beverages',            'Sample Coffee Roasters',   'box',    95.00, 180.00, 15,  60, true,  '2027-06-30', true),
-  ('BEV-002', '4800000000042', 'Calamansi Honey Tea',       'Loose-leaf tea, 50 g pouch',                'beverages',            'Sample Coffee Roasters',   'pack',   70.00, 140.00, 10,   8, true,  '2027-03-31', true),
-  ('FOOD-001','4800000000059', 'Dark Chocolate Bar',        '70% cacao, 80 g',                           'food',                 NULL,                       'pc',     60.00, 120.00, 25,  50, true,  '2027-02-28', true),
-  ('KIT-001', '4800000000066', 'Ceramic Mug (Speckled)',    '350 ml handmade mug',                       'kitchenware',          'Sample Home Goods',        'pc',    150.00, 320.00,  8,  24, false, NULL,         true),
-  ('DEC-001', '4800000000073', 'Soy Candle (Lavender)',     '180 g soy wax candle in tin',               'home-decor',           'Sample Home Goods',        'pc',    110.00, 250.00, 10,   0, false, NULL,         true),
-  ('FAB-001', '4800000000080', 'Linen Hand Towel',          'Stonewashed linen, 40 x 60 cm',             'clothing-accessories', 'Sample Home Goods',        'pc',    130.00, 280.00,  6,  15, false, NULL,         false),
-  ('CUS-001', NULL,            'Personalized Name Tag',     'Laser-engraved wooden tag',                 'customization',        NULL,                       'pc',     25.00,  60.00, 30, 100, false, NULL,         true)
+  ('PKG-001', '4800000000011', 'Kraft Gift Box (Medium)',   'Rigid kraft box with lid, 25 x 20 x 10 cm', 'packaging',            'Sample Paper & Boxes Co.', 'Piece',   45.00,  90.00, 20, 120, false, NULL,         true),
+  ('PKG-002', '4800000000028', 'Satin Ribbon (Ivory)',      '1 inch satin ribbon, 10 m roll',            'packaging',            'Sample Paper & Boxes Co.', 'Roll',   35.00,  70.00, 10,  40, false, NULL,         true),
+  ('BEV-001', '4800000000035', 'Single-Origin Drip Coffee', 'Box of 5 drip bags, medium roast',          'beverages',            'Sample Coffee Roasters',   'Box',    95.00, 180.00, 15,  60, true,  '2027-06-30', true),
+  ('BEV-002', '4800000000042', 'Calamansi Honey Tea',       'Loose-leaf tea, 50 g pouch',                'beverages',            'Sample Coffee Roasters',   'Bag',    70.00, 140.00, 10,   8, true,  '2027-03-31', true),
+  ('FOOD-001','4800000000059', 'Dark Chocolate Bar',        '70% cacao, 80 g',                           'food',                 NULL,                       'Piece',   60.00, 120.00, 25,  50, true,  '2027-02-28', true),
+  ('KIT-001', '4800000000066', 'Ceramic Mug (Speckled)',    '350 ml handmade mug',                       'kitchenware',          'Sample Home Goods',        'Piece',  150.00, 320.00,  8,  24, false, NULL,         true),
+  ('DEC-001', '4800000000073', 'Soy Candle (Lavender)',     '180 g soy wax candle in tin',               'home-decor',           'Sample Home Goods',        'Piece',  110.00, 250.00, 10,   0, false, NULL,         true),
+  ('FAB-001', '4800000000080', 'Linen Hand Towel',          'Stonewashed linen, 40 x 60 cm',             'clothing-accessories', 'Sample Home Goods',        'Piece',  130.00, 280.00,  6,  15, false, NULL,         false),
+  ('CUS-001', NULL,            'Personalized Name Tag',     'Laser-engraved wooden tag',                 'customization',        NULL,                       'Piece',   25.00,  60.00, 30, 100, false, NULL,         true)
 ) AS v(sku, barcode, name, description, category_slug, supplier_name, uom, cost, price, reorder, stock, expirable, expires, shop)
 JOIN categories c ON c.slug = v.category_slug
 LEFT JOIN suppliers s ON s.company_name = v.supplier_name;

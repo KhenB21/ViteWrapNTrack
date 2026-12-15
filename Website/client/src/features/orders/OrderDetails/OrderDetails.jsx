@@ -16,6 +16,7 @@ import OrderInvoiceSection from '../../invoices/Invoices/OrderInvoiceSection';
 import AddOrderModal from './AddOrderModal';
 import OrderBoard, { parseDeliveryDate } from './OrderBoard';
 import usePermissions from '../../../hooks/usePermissions';
+import { imageSrc } from '../../../lib/images';
 
 // Add these styles at the top of the file
 const styles = {
@@ -286,7 +287,7 @@ const withCurrentOption = (options, current) =>
 function buildDataUrlFromBase64(possibleBase64) {
   if (!possibleBase64) return null;
   // If it's already a data URL, return as-is
-  if (typeof possibleBase64 === 'string' && possibleBase64.startsWith('data:')) {
+  if (typeof possibleBase64 === 'string' && /^(data:|https?:|\/)/.test(possibleBase64)) {
     return possibleBase64;
   }
   const base64 = String(possibleBase64);
@@ -809,7 +810,7 @@ export default function OrderDetails() {
                       
                       return (
                         <tr key={item.sku}>
-                          <td style={{padding:'8px'}}>{item.image_data ? <img src={`data:image/jpeg;base64,${item.image_data}`} alt={item.name} style={{width:40,height:40,borderRadius:6,objectFit:'cover'}} /> : <div style={{width:40,height:40,background:'#eee',borderRadius:6}} />}</td>
+                          <td style={{padding:'8px'}}>{imageSrc(item) ? <img src={imageSrc(item)} alt={item.name} style={{width:40,height:40,borderRadius:6,objectFit:'cover'}} /> : <div style={{width:40,height:40,background:'#eee',borderRadius:6}} />}</td>
                           <td style={{padding:'8px'}}>{item.name}</td>
                           <td style={{padding:'8px',textAlign:'right'}}>₱{unitPrice.toFixed(2)}</td>
                           <td style={{padding:'8px',textAlign:'right'}}>{item.quantity}</td>
@@ -1034,7 +1035,7 @@ export default function OrderDetails() {
                             const estimatedProfit = (unitPrice * quantity * (margin / 100)).toFixed(2);
                             return (
                               <tr key={item.sku} style={{background: idx % 2 === 0 ? '#fafbfc' : '#fff', transition:'background 0.2s'}}>
-                                <td style={{padding:'8px'}}>{item.image_data ? <img src={`data:image/jpeg;base64,${item.image_data}`} alt={item.name} style={{width:40,height:40,borderRadius:6,objectFit:'cover'}} /> : <div style={{width:40,height:40,background:'#eee',borderRadius:6}} />}</td>
+                                <td style={{padding:'8px'}}>{imageSrc(item) ? <img src={imageSrc(item)} alt={item.name} style={{width:40,height:40,borderRadius:6,objectFit:'cover'}} /> : <div style={{width:40,height:40,background:'#eee',borderRadius:6}} />}</td>
                                 <td style={{padding:'8px',fontWeight:600}}>{item.name}</td>
                                 <td style={{padding:'8px',textAlign:'right'}}>₱{unitPrice.toFixed(2)}</td>
                                 <td style={{padding:'8px',textAlign:'right'}}>{item.quantity}</td>
@@ -1115,7 +1116,7 @@ export default function OrderDetails() {
                   <tbody>
                     {orderProducts.map(item => (
                       <tr key={item.sku}>
-                        <td style={{padding:'8px'}}>{item.image_data ? <img src={`data:image/jpeg;base64,${item.image_data}`} alt={item.name} style={{width:40,height:40,borderRadius:6,objectFit:'cover'}} /> : <div style={{width:40,height:40,background:'#eee',borderRadius:6}} />}</td>
+                        <td style={{padding:'8px'}}>{imageSrc(item) ? <img src={imageSrc(item)} alt={item.name} style={{width:40,height:40,borderRadius:6,objectFit:'cover'}} /> : <div style={{width:40,height:40,background:'#eee',borderRadius:6}} />}</td>
                         <td style={{padding:'8px'}}>{item.name}</td>
                         <td style={{padding:'8px',textAlign:'right'}}>{item.quantity}</td>
                         <td style={{padding:'8px',textAlign:'right'}}>
@@ -1543,7 +1544,7 @@ export default function OrderDetails() {
                     const inventoryItem =
                       inventory.find(item => item.sku === product.sku) ||
                       inventory.find(item => (item.name || '').toLowerCase() === (product.name || '').toLowerCase());
-                    const imageBase64 = (inventoryItem && inventoryItem.image_data) || product.image_data || null;
+                    const imageBase64 = imageSrc(inventoryItem) || imageSrc(product);
                     return (
                       <li
                         key={idx}

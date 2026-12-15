@@ -1,4 +1,8 @@
-const { Pool } = require("pg");
+const { Pool, types } = require("pg");
+
+// New tables use bigint ids. Return them (and COUNT/SUM of integers) as numbers, like the old
+// integer ids, so the web app keeps comparing ids the same way. Safe below 2^53.
+types.setTypeParser(20, (v) => (v === null ? null : Number(v)));
 const path = require("path");
 const fs = require("fs");
 
