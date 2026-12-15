@@ -2,15 +2,8 @@ const { Pool } = require("pg");
 const path = require("path");
 const fs = require("fs");
 
-// Load environment variables - prioritize .env for production, .env.local for development
-const envLocal = path.join(__dirname, "..", ".env.local");
-const envProd = path.join(__dirname, "..", ".env");
-const envPath =
-  process.env.NODE_ENV === "production" || !fs.existsSync(envLocal)
-    ? envProd
-    : envLocal;
-
-require("dotenv").config({ path: envPath });
+// Settings from .env.local / .env (see config/env.js)
+require("./env")();
 
 // Adaptive SSL: explicit DB_SSL=true enables; also auto-enable for DigitalOcean managed PG hostname or port 25060
 let useSsl = (process.env.DB_SSL || "").toLowerCase() === "true";

@@ -13,19 +13,10 @@ const http = require('http');
 const helmet = require('helmet');
 const compression = require('compression');
 const logger = require('./utils/logger');
-// Load environment variables.
-// On Render (and other PaaS), env vars are injected natively — dotenv is a local-dev convenience only.
-// index.js lives at Website/server/index.js so __dirname IS the server root; .env sits beside it.
-const envLocal = path.join(__dirname, '.env.local');
-const envProd  = path.join(__dirname, '.env');
-const envPath  = process.env.NODE_ENV === 'production'
-  ? envProd
-  : (fs.existsSync(envLocal) ? envLocal : envProd);
-const dotenvResult = require('dotenv').config({ path: envPath });
-if (dotenvResult.error && process.env.NODE_ENV !== 'production') {
-  // Only warn in dev; in production Render provides vars natively so the file is expected to be absent.
-  console.warn('[Startup] dotenv could not load', envPath, '—', dotenvResult.error.message);
-}
+// Load settings from .env.local and/or .env (local development only;
+// on Render the values come from the service's Environment tab).
+const loadedEnvFiles = require('./config/env')();
+if (loadedEnvFiles.length) console.log('[Startup] Settings loaded from', loadedEnvFiles.map(f => path.basename(f)).join(' + '));
 
 // ─── Startup environment validation ───────────────────────────────────────────
 // Fail immediately with a clear message instead of crashing mid-request with a
