@@ -368,8 +368,8 @@ export default function UserDetails() {
         throw new Error('Failed to upload profile picture');
       }
 
-      setUserData((prev) => ({ ...prev, profile_picture_data: response.data.profile_picture_data }));
-      updateUser({ profile_picture_data: response.data.profile_picture_data });
+      setUserData((prev) => ({ ...prev, avatar_url: response.data.avatar_url, profile_picture_data: response.data.profile_picture_data }));
+      updateUser({ avatar_url: response.data.avatar_url, profile_picture_data: response.data.profile_picture_data });
       setPreviewUrl(null);
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Failed to upload profile picture');
@@ -384,8 +384,8 @@ export default function UserDetails() {
     setError(null);
     try {
       await api.delete('/api/user/profile-picture');
-      setUserData((prev) => ({ ...prev, profile_picture_data: null }));
-      updateUser({ profile_picture_data: null });
+      setUserData((prev) => ({ ...prev, profile_picture_data: null, avatar_url: null }));
+      updateUser({ profile_picture_data: null, avatar_url: null });
       setPreviewUrl(null);
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Failed to remove profile picture');

@@ -496,7 +496,11 @@ app.post('/api/auth/login', async (req, res) => {
     const result = await pool.query(
       `SELECT s.id::int AS id, s.auth_user_id, s.username, s.email, s.is_active, s.avatar_url, r.code AS role
          FROM staff s JOIN roles r ON r.id = s.role_id
-        WHERE lower(s.username) = lower($1) AND s.archived_at IS NULL`,
+        WHERE s.archived_at IS NULL
+          AND (lower(s.username) = lower($1) OR lower(s.email) = lower($1)
+               OR lower(CONCAT_WS(' ', s.first_name, NULLIF(s.last_name, '-'))) = lower($1))
+        ORDER BY (lower(s.username) = lower($1)) DESC
+        LIMIT 1`,
       [username]
     );
     const staff = result.rows[0];
