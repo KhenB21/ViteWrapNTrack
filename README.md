@@ -37,6 +37,19 @@ pnpm dev          # website on http://localhost:5173, API on http://localhost:30
 pnpm build        # website build in Website/client/dist
 ```
 
+## Database setup (new Supabase project)
+
+The new database uses the normalized schema in `Website/server/db/schema/`
+(design: https://claude.ai/artifact/K83BQqqWA5DsLXDJ6G7mkb). Logins use Supabase Auth.
+
+1. Fill `Website/server/.env.local` from `Website/server/.env.example` (new Supabase project only).
+2. Run `pnpm db:setup:sample` (tables + reference data + made-up sample data + Admin account),
+   or `pnpm db:setup` without sample data. Safe to re-run: finished steps are skipped.
+3. Log in at `/login-employee-pensee` with `ADMIN_USERNAME` / `ADMIN_PASSWORD`.
+
+The script refuses to run on a database that has the old Wrap-N-Track tables.
+`Website/server/migrations/` holds the old migrations, kept for reference only.
+
 ## What changed from CRA
 
 | CRA | Vite |

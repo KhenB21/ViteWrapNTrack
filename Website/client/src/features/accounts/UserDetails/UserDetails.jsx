@@ -5,6 +5,7 @@ import TopBar from '../../../components/TopBar';
 import { useAuth } from '../../../context/AuthContext';
 import PasswordStrengthMeter from '../../../components/PasswordStrengthMeter';
 import './UserDetails.css';
+import { avatarSrc } from '../../../lib/images';
 
 const ROLE_LABELS = {
   admin: 'Admin',
@@ -47,7 +48,7 @@ function ProfileHeader({ userData, previewUrl, uploading, onPencilClick, fileInp
         <div className="profile-avatar-wrap">
           {previewUrl || hasPicture ? (
             <img
-              src={previewUrl || `data:image/jpeg;base64,${userData.profile_picture_data}`}
+              src={previewUrl || avatarSrc(userData)}
               alt="Profile"
               className="profile-avatar-img"
             />
@@ -321,8 +322,8 @@ export default function UserDetails() {
   }, []);
 
   const getProfilePictureUrl = () => {
-    if (userData.profile_picture_data) {
-      return `data:image/jpeg;base64,${userData.profile_picture_data}`;
+    if (avatarSrc(userData)) {
+      return avatarSrc(userData);
     }
     return null;
   };
@@ -367,8 +368,8 @@ export default function UserDetails() {
         throw new Error('Failed to upload profile picture');
       }
 
-      setUserData((prev) => ({ ...prev, profile_picture_data: response.data.profile_picture_data }));
-      updateUser({ profile_picture_data: response.data.profile_picture_data });
+      setUserData((prev) => ({ ...prev, avatar_url: response.data.avatar_url, profile_picture_data: response.data.profile_picture_data }));
+      updateUser({ avatar_url: response.data.avatar_url, profile_picture_data: response.data.profile_picture_data });
       setPreviewUrl(null);
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Failed to upload profile picture');
@@ -383,8 +384,8 @@ export default function UserDetails() {
     setError(null);
     try {
       await api.delete('/api/user/profile-picture');
-      setUserData((prev) => ({ ...prev, profile_picture_data: null }));
-      updateUser({ profile_picture_data: null });
+      setUserData((prev) => ({ ...prev, profile_picture_data: null, avatar_url: null }));
+      updateUser({ profile_picture_data: null, avatar_url: null });
       setPreviewUrl(null);
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Failed to remove profile picture');

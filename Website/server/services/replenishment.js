@@ -1,3 +1,4 @@
+const L = require('../db/legacy');
 // services/replenishment.js
 //
 // Shared implementation of the approved hybrid reorder formula (Issue 2), extracted
@@ -28,8 +29,8 @@ async function getReplenishmentSuggestions(pool, days = 90) {
         op.sku,
         SUM(op.quantity) AS qty_sold,
         COUNT(DISTINCT o.order_date) AS sales_days
-      FROM all_order_products op
-      JOIN all_orders o ON op.order_id = o.order_id
+      FROM ${L.allOrderProducts} op
+      JOIN ${L.allOrders} o ON op.order_id = o.order_id
       WHERE o.status IN ('Order Received', 'Completed')
         AND o.order_date >= CURRENT_DATE - ($1::int * INTERVAL '1 day')
       GROUP BY op.sku
@@ -37,8 +38,8 @@ async function getReplenishmentSuggestions(pool, days = 90) {
     reserved AS (
       -- live orders only, by design: archived orders are terminal, never 'Order Paid'
       SELECT op.sku, SUM(op.quantity) AS reserved_quantity
-      FROM order_products op
-      JOIN orders o ON op.order_id = o.order_id
+      FROM ${L.liveOrderProducts} op
+      JOIN ${L.liveOrders} o ON op.order_id = o.order_id
       WHERE o.status = 'Order Paid'
       GROUP BY op.sku
     ),
@@ -59,8 +60,8 @@ async function getReplenishmentSuggestions(pool, days = 90) {
         COALESCE(res.reserved_quantity, 0) AS reserved_stock,
         COALESCE(sales.qty_sold, 0) AS qty_sold,
         COALESCE(sales.sales_days, 0) AS sales_days
-      FROM inventory_items i
-      LEFT JOIN suppliers s ON i.supplier_id = s.supplier_id
+      FROM ${L.inventoryItems} i
+      LEFT JOIN ${L.suppliers} s ON i.supplier_id = s.supplier_id
       LEFT JOIN sales ON sales.sku = i.sku
       LEFT JOIN reserved res ON res.sku = i.sku
       WHERE i.is_active = true

@@ -15,6 +15,8 @@ const {
   getPaymentProofBuffer,
   MAX_BYTES,
 } = require('../services/paymentProofStorage');
+const { findOrder, orderLines } = require('../services/orders');
+const L = require('../db/legacy');
 
 const router = express.Router();
 
@@ -38,8 +40,6 @@ const INVOICE_TYPES = {
   REMAINING_BALANCE: { code: 'RB', title: 'REMAINING BALANCE INVOICE' },
 };
 const DOWN_PAYMENT_RATE = 0.7;
-
-let schemaReady = false;
 
 const toMoney = (value) => {
   const amount = Number(String(value ?? '').replace(/,/g, ''));
@@ -89,102 +89,39 @@ const formatDate = (value) => {
   return Number.isNaN(date.getTime()) ? '-' : date.toLocaleDateString('en-PH');
 };
 
-async function ensureInvoiceSchema() {
-  if (schemaReady) return;
+// One invoice in the old field names, built from invoices + payments (latest payment shown).
+const INVOICE_SQL = `
+  SELECT i.id, i.invoice_number, o.order_number AS order_id, o.id AS order_db_id, o.customer_id,
+         i.type AS invoice_type, i.status,
+         ot.total_amount AS subtotal, i.delivery_fee, 0::numeric AS additional_fee,
+         ot.total_amount AS total_order_amount,
+         CASE WHEN i.type = 'DOWN_PAYMENT' THEN i.amount_due
+              ELSE COALESCE((SELECT SUM(b2.amount_paid) FROM invoices i2 JOIN invoice_balances b2 ON b2.invoice_id = i2.id
+                             WHERE i2.order_id = o.id AND i2.type = 'DOWN_PAYMENT' AND i2.status = 'PAID'), 0) END AS down_payment_amount,
+         ib.balance AS remaining_balance_amount,
+         CASE WHEN i.status IN ('PAID', 'CANCELLED') THEN 0 ELSE ib.balance END AS amount_due,
+         i.amount_due AS invoice_amount_stored,
+         ib.amount_paid,
+         lp.method AS payment_method, lp.provider AS payment_provider, lp.reference_no AS payment_reference,
+         lp.notes AS payment_notes, lp.proof_url AS payment_proof_path,
+         CASE WHEN lp.proof_public_id LIKE 'local:%' THEN 'local' WHEN lp.proof_public_id IS NOT NULL THEN 'cloudinary' END AS payment_proof_storage_provider,
+         lp.proof_public_id AS payment_proof_storage_path,
+         CASE WHEN lp.proof_url IS NOT NULL THEN regexp_replace(lp.proof_url, '^.*/', '') END AS payment_proof_original_name,
+         NULL::text AS payment_proof_mime_type, NULL::int AS payment_proof_file_size,
+         CASE WHEN lp.proof_url IS NOT NULL THEN lp.paid_at END AS payment_proof_uploaded_at,
+         lp.staff_id AS payment_proof_uploaded_by,
+         i.created_at AS issued_at, i.due_on AS due_date, lp.paid_at, i.cancelled_at,
+         NULL::bigint AS created_by, lp.staff_id AS updated_by, s.username AS updated_by_name, NULL::text AS created_by_name,
+         i.created_at, i.updated_at
+  FROM invoices i
+  JOIN orders o ON o.id = i.order_id
+  JOIN order_totals ot ON ot.order_id = o.id
+  JOIN invoice_balances ib ON ib.invoice_id = i.id
+  LEFT JOIN LATERAL (SELECT * FROM payments p WHERE p.invoice_id = i.id ORDER BY p.paid_at DESC, p.id DESC LIMIT 1) lp ON true
+  LEFT JOIN staff s ON s.id = lp.staff_id`;
 
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS invoices (
-      id BIGSERIAL PRIMARY KEY,
-      invoice_number VARCHAR(40) UNIQUE NOT NULL,
-      order_id VARCHAR(50) NOT NULL,
-      customer_id INTEGER,
-      invoice_type VARCHAR(30) NOT NULL CHECK (invoice_type IN ('DOWN_PAYMENT', 'REMAINING_BALANCE')),
-      status VARCHAR(20) NOT NULL DEFAULT 'UNPAID' CHECK (status IN ('DRAFT', 'ISSUED', 'UNPAID', 'PAID', 'CANCELLED')),
-      subtotal NUMERIC(12,2) NOT NULL DEFAULT 0,
-      delivery_fee NUMERIC(12,2) NOT NULL DEFAULT 0,
-      additional_fee NUMERIC(12,2) NOT NULL DEFAULT 0,
-      total_order_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
-      down_payment_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
-      remaining_balance_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
-      amount_due NUMERIC(12,2) NOT NULL DEFAULT 0,
-      amount_paid NUMERIC(12,2) NOT NULL DEFAULT 0,
-      payment_method VARCHAR(100),
-      payment_provider VARCHAR(100),
-      payment_reference VARCHAR(150),
-      payment_notes TEXT,
-      payment_proof_path TEXT,
-      payment_proof_storage_provider VARCHAR(40),
-      payment_proof_storage_path TEXT,
-      payment_proof_original_name TEXT,
-      payment_proof_mime_type VARCHAR(100),
-      payment_proof_file_size INTEGER,
-      payment_proof_uploaded_at TIMESTAMPTZ,
-      payment_proof_uploaded_by INTEGER,
-      issued_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      due_date DATE,
-      paid_at TIMESTAMPTZ,
-      cancelled_at TIMESTAMPTZ,
-      created_by INTEGER,
-      updated_by INTEGER,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
-  `);
-
-  await pool.query(`
-    ALTER TABLE invoices
-      ADD COLUMN IF NOT EXISTS customer_id INTEGER,
-      ADD COLUMN IF NOT EXISTS delivery_fee NUMERIC(12,2) NOT NULL DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS additional_fee NUMERIC(12,2) NOT NULL DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS payment_method VARCHAR(100),
-      ADD COLUMN IF NOT EXISTS payment_provider VARCHAR(100),
-      ADD COLUMN IF NOT EXISTS payment_reference VARCHAR(150),
-      ADD COLUMN IF NOT EXISTS payment_notes TEXT,
-      ADD COLUMN IF NOT EXISTS payment_proof_path TEXT,
-      ADD COLUMN IF NOT EXISTS payment_proof_storage_provider VARCHAR(40),
-      ADD COLUMN IF NOT EXISTS payment_proof_storage_path TEXT,
-      ADD COLUMN IF NOT EXISTS payment_proof_original_name TEXT,
-      ADD COLUMN IF NOT EXISTS payment_proof_mime_type VARCHAR(100),
-      ADD COLUMN IF NOT EXISTS payment_proof_file_size INTEGER,
-      ADD COLUMN IF NOT EXISTS payment_proof_uploaded_at TIMESTAMPTZ,
-      ADD COLUMN IF NOT EXISTS payment_proof_uploaded_by INTEGER,
-      ADD COLUMN IF NOT EXISTS due_date DATE,
-      ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ,
-      ADD COLUMN IF NOT EXISTS created_by INTEGER,
-      ADD COLUMN IF NOT EXISTS updated_by INTEGER,
-      ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-  `);
-
-  await pool.query(`
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_one_active_per_order_type
-      ON invoices(order_id, invoice_type)
-      WHERE status <> 'CANCELLED';
-  `);
-  await pool.query('CREATE INDEX IF NOT EXISTS idx_invoices_order_id ON invoices(order_id);');
-  await pool.query('CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status);');
-  await pool.query('CREATE INDEX IF NOT EXISTS idx_invoices_type ON invoices(invoice_type);');
-  await pool.query(`
-    ALTER TABLE orders
-      ADD COLUMN IF NOT EXISTS payment_status VARCHAR(30) NOT NULL DEFAULT 'Unpaid',
-      ADD COLUMN IF NOT EXISTS total_verified_payments NUMERIC(12,2) NOT NULL DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS remaining_balance NUMERIC(12,2) NOT NULL DEFAULT 0;
-  `);
-  await pool.query('UPDATE orders SET order_quantity = 0 WHERE order_quantity IS NULL;');
-  await pool.query(`
-    DO $$
-    BEGIN
-      IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'orders_order_quantity_non_negative'
-      ) THEN
-        ALTER TABLE orders
-          ADD CONSTRAINT orders_order_quantity_non_negative CHECK (order_quantity IS NULL OR order_quantity >= 0);
-      END IF;
-    END $$;
-  `);
-
-  schemaReady = true;
-}
+const PAYMENT_METHODS = ['Cash', 'Bank Transfer', 'E-Wallet', 'Other'];
+const toStaffId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
 
 // Scoped to this router's own routes via each route's explicit verifyJwt()
 // below, rather than an unconditional router.use(verifyJwt()) — this router
@@ -193,66 +130,26 @@ async function ensureInvoiceSchema() {
 // (including ones matching no route here at all, e.g. /api/auth/login),
 // which was incorrectly 401-ing unrelated endpoints before they could reach
 // their real handler further down the middleware chain.
-router.use(async (req, res, next) => {
-  try {
-    await ensureInvoiceSchema();
-    next();
-  } catch (error) {
-    console.error('Failed to prepare invoice schema:', error);
-    res.status(500).json({ success: false, message: 'Failed to prepare invoice module' });
-  }
-});
-
+// Only for this router's own paths (/api/invoices..., /api/orders/:id/invoices...),
+// so other /api requests such as /api/auth/login never wait on invoice setup.
 function staffOnly(req, res, next) {
   return requireRole(STAFF_INVOICE_ROLES)(req, res, next);
 }
 
-async function getOrderWithItems(orderId, db = pool) {
-  const activeOrder = await db.query('SELECT *, false as archived FROM orders WHERE order_id = $1', [orderId]);
-  let order = activeOrder.rows[0];
-  let itemsResult;
-
-  if (order) {
-    itemsResult = await db.query(`
-      SELECT
-        op.sku,
-        op.quantity,
-        op.profit_margin,
-        COALESCE(ii.name, op.sku) AS product_name,
-        COALESCE(ii.unit_price, 0) AS unit_price,
-        COALESCE(ii.unit_price, 0) * COALESCE(op.quantity, 0) AS line_total
-      FROM order_products op
-      LEFT JOIN inventory_items ii ON op.sku = ii.sku
-      WHERE op.order_id = $1
-      ORDER BY op.line_id NULLS LAST, op.sku
-    `, [orderId]);
-  } else {
-    const historyOrder = await db.query('SELECT *, true as archived FROM order_history WHERE order_id = $1', [orderId]);
-    order = historyOrder.rows[0];
-    if (!order) return null;
-    itemsResult = await db.query(`
-      SELECT
-        ohp.sku,
-        ohp.quantity,
-        COALESCE(ii.name, ohp.sku) AS product_name,
-        COALESCE(ohp.unit_price, ii.unit_price, 0) AS unit_price,
-        COALESCE(ohp.unit_price, ii.unit_price, 0) * COALESCE(ohp.quantity, 0) AS line_total
-      FROM order_history_products ohp
-      LEFT JOIN inventory_items ii ON ohp.sku = ii.sku
-      WHERE ohp.order_id = $1
-      ORDER BY ohp.sku
-    `, [orderId]);
-  }
-
-  const items = itemsResult.rows.map((item) => ({
-    ...item,
+async function getOrderWithItems(orderRef, db = pool) {
+  const found = await findOrder(orderRef, db);
+  if (!found) return null;
+  const { rows } = await db.query(`SELECT o.*, o.is_archived AS archived FROM ${L.orders} o WHERE o.order_db_id = $1`, [found.id]);
+  const order = rows[0];
+  const items = (await orderLines(found.id, db)).map((item) => ({
+    sku: item.sku,
     quantity: Number(item.quantity || 0),
+    profit_margin: item.profit_margin,
+    product_name: item.product_name,
     unit_price: toMoney(item.unit_price),
-    line_total: toMoney(item.line_total),
+    line_total: toMoney(item.total_price),
   }));
   const subtotal = toMoney(items.reduce((sum, item) => sum + item.line_total, 0));
-  const totalOrderAmount = toMoney(order.total_cost || subtotal);
-
   return {
     ...order,
     customer_name: order.customer_name || order.name || order.shipped_to || 'Customer',
@@ -261,171 +158,65 @@ async function getOrderWithItems(orderId, db = pool) {
     delivery_address: order.shipping_address || order.shipped_to || 'Unknown Address',
     subtotal,
     delivery_fee: 0,
-    additional_fee: Math.max(0, toMoney(totalOrderAmount - subtotal)),
-    total_order_amount: totalOrderAmount,
+    additional_fee: 0,
+    total_order_amount: subtotal,
     total_boxes: Number(order.order_quantity || 0),
     items,
   };
 }
 
-async function getInvoiceWithDetails(invoiceId) {
-  const invoiceResult = await pool.query(`
-    SELECT i.*, u.name AS created_by_name, uu.name AS updated_by_name
-    FROM invoices i
-    LEFT JOIN users u ON i.created_by = u.user_id
-    LEFT JOIN users uu ON i.updated_by = uu.user_id
-    WHERE i.id = $1
-  `, [invoiceId]);
-
-  const invoice = invoiceResult.rows[0];
+async function getInvoiceWithDetails(invoiceId, db = pool) {
+  const { rows } = await db.query(`${INVOICE_SQL} WHERE i.id = $1`, [invoiceId]);
+  const invoice = rows[0];
   if (!invoice) return null;
-
-  const order = await getOrderWithItems(invoice.order_id);
-  const paymentSummary = await calculatePaymentSummary(invoice.order_id);
-  const currentRemainingBalance = getDisplayRemainingBalance(invoice, paymentSummary);
-  const computedAmountDue = ['PAID', 'CANCELLED'].includes(invoice.status)
-    ? 0
-    : invoice.invoice_type === 'REMAINING_BALANCE'
-      ? currentRemainingBalance
-      : toMoney(invoice.amount_due);
-  return {
-    ...invoice,
-    subtotal: toMoney(invoice.subtotal),
-    delivery_fee: toMoney(invoice.delivery_fee),
-    additional_fee: toMoney(invoice.additional_fee),
-    total_order_amount: paymentSummary?.orderGrandTotal ?? toMoney(invoice.total_order_amount),
-    down_payment_amount: toMoney(invoice.down_payment_amount),
-    remaining_balance_amount: currentRemainingBalance,
-    amount_due: computedAmountDue,
-    invoice_amount: getInvoiceAmount(invoice, computedAmountDue),
-    amount_paid: getEffectiveAmountPaid(invoice, computedAmountDue),
-    total_verified_payments: paymentSummary?.totalVerifiedPayments ?? 0,
-    payment_status: paymentSummary?.paymentStatus || null,
-    order,
-  };
+  const order = await getOrderWithItems(invoice.order_db_id, db);
+  const paymentSummary = await calculatePaymentSummary(invoice.order_db_id, db);
+  return { ...decorateInvoiceRow(invoice, paymentSummary), order };
 }
 
 async function generateInvoiceNumber(client, invoiceType) {
   const meta = INVOICE_TYPES[invoiceType];
   if (!meta) throw new Error('Invalid invoice type');
-
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  const dateKey = `${y}${m}${d}`;
+  const dateKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date()).replace(/-/g, '');
   const prefix = `WNT-${meta.code}-${dateKey}-`;
-
-  const result = await client.query(`
-    SELECT invoice_number
-    FROM invoices
-    WHERE invoice_number LIKE $1
-    ORDER BY invoice_number DESC
-    LIMIT 1
-  `, [`${prefix}%`]);
-
-  const lastSequence = result.rows[0]?.invoice_number
-    ? Number(result.rows[0].invoice_number.slice(prefix.length))
-    : 0;
+  const result = await client.query(
+    'SELECT invoice_number FROM invoices WHERE invoice_number LIKE $1 ORDER BY invoice_number DESC LIMIT 1', [`${prefix}%`]);
+  const lastSequence = result.rows[0]?.invoice_number ? Number(result.rows[0].invoice_number.slice(prefix.length)) : 0;
   return `${prefix}${String(lastSequence + 1).padStart(4, '0')}`;
 }
 
-async function getActiveInvoice(orderId, invoiceType, client = pool) {
-  const result = await client.query(`
-    SELECT *
-    FROM invoices
-    WHERE order_id = $1 AND invoice_type = $2 AND status <> 'CANCELLED'
-    ORDER BY created_at DESC
-    LIMIT 1
-  `, [orderId, invoiceType]);
+async function getActiveInvoice(orderDbId, invoiceType, client = pool) {
+  const result = await client.query(
+    `${INVOICE_SQL} WHERE i.order_id = $1 AND i.type = $2 AND i.status <> 'CANCELLED' ORDER BY i.created_at DESC LIMIT 1`,
+    [orderDbId, invoiceType]);
   return result.rows[0] || null;
 }
 
-async function calculatePaymentSummary(orderId, client = pool) {
-  const order = await getOrderWithItems(orderId, client);
+// Totals for one order: the grand total is the order's items; paid = payments on PAID invoices.
+async function calculatePaymentSummary(orderRef, client = pool) {
+  const order = await getOrderWithItems(orderRef, client);
   if (!order) return null;
-  const paidResult = await client.query(`
-    SELECT COALESCE(SUM(
-      CASE
-        WHEN amount_paid > 0 THEN amount_paid
-        WHEN invoice_type = 'DOWN_PAYMENT' THEN down_payment_amount
-        WHEN invoice_type = 'REMAINING_BALANCE' THEN GREATEST(total_order_amount - down_payment_amount, 0)
-        ELSE 0
-      END
-    ), 0) AS total_paid
-    FROM invoices
-    WHERE order_id = $1
-      AND status = ANY($2::varchar[])
-      AND status <> 'CANCELLED'
-  `, [orderId, PAID_STATUSES]);
+  const paidResult = await client.query(
+    `SELECT COALESCE(SUM(p.amount), 0) AS total_paid FROM payments p JOIN invoices i ON i.id = p.invoice_id
+     WHERE i.order_id = $1 AND i.status = ANY($2::text[])`, [order.order_db_id, PAID_STATUSES]);
   const orderGrandTotal = toMoney(order.total_order_amount);
   const totalVerifiedPayments = toMoney(paidResult.rows[0]?.total_paid);
-  // A cancelled order owes nothing: its unpaid invoices were voided and any
-  // paid down payment is kept as a non-refundable deposit
-  // (services/orderCancellation.js).
   if (String(order.status || '').toLowerCase() === 'cancelled') {
     return {
-      order,
-      orderGrandTotal,
-      totalVerifiedPayments,
-      remainingBalance: 0,
+      order, orderGrandTotal, totalVerifiedPayments, remainingBalance: 0,
       paymentStatus: totalVerifiedPayments > 0 ? 'Deposit Retained' : 'Cancelled',
     };
   }
   const remainingBalance = Math.max(0, toMoney(orderGrandTotal - totalVerifiedPayments));
   const paymentStatus = orderGrandTotal > 0 && remainingBalance === 0
     ? 'Fully Paid'
-    : totalVerifiedPayments > 0
-      ? 'Partially Paid'
-      : 'Unpaid';
+    : totalVerifiedPayments > 0 ? 'Partially Paid' : 'Unpaid';
   return { order, orderGrandTotal, totalVerifiedPayments, remainingBalance, paymentStatus };
 }
 
-async function syncOrderPaymentSummary(orderId, client = pool) {
-  const summary = await calculatePaymentSummary(orderId, client);
-  if (!summary) return null;
-
-  await client.query(`
-    UPDATE orders
-    SET total_verified_payments = $1,
-        remaining_balance = $2,
-        payment_status = $3
-    WHERE order_id = $4
-  `, [
-    summary.totalVerifiedPayments,
-    summary.remainingBalance,
-    summary.paymentStatus,
-    orderId,
-  ]);
-
-  await client.query(`
-    UPDATE invoices
-    SET total_order_amount = $1,
-        remaining_balance_amount = CASE
-          WHEN invoice_type = 'DOWN_PAYMENT' AND status <> 'PAID' THEN GREATEST($1::numeric - down_payment_amount, 0::numeric)
-          ELSE $2
-        END,
-        amount_due = CASE
-          WHEN status = 'PAID' THEN 0
-          WHEN invoice_type = 'REMAINING_BALANCE' THEN $2
-          WHEN invoice_type = 'DOWN_PAYMENT' THEN down_payment_amount
-          ELSE amount_due
-        END,
-        amount_paid = CASE
-          WHEN status = 'PAID' AND COALESCE(amount_paid, 0) <= 0 AND invoice_type = 'DOWN_PAYMENT' THEN down_payment_amount
-          WHEN status = 'PAID' AND COALESCE(amount_paid, 0) <= 0 AND invoice_type = 'REMAINING_BALANCE' THEN GREATEST(total_order_amount - down_payment_amount, 0)
-          ELSE amount_paid
-        END,
-        updated_at = NOW()
-    WHERE order_id = $3
-      AND status <> 'CANCELLED'
-  `, [
-    summary.orderGrandTotal,
-    summary.remainingBalance,
-    orderId,
-  ]);
-
-  return summary;
+// Nothing is copied onto orders any more (totals are always worked out); kept for the callers.
+async function syncOrderPaymentSummary(orderRef, client = pool) {
+  return calculatePaymentSummary(orderRef, client);
 }
 
 function decorateInvoiceRow(invoice, summary) {
@@ -453,141 +244,68 @@ function decorateInvoiceRow(invoice, summary) {
   };
 }
 
+const summaryJson = (summary) => summary && {
+  total_verified_payments: summary.totalVerifiedPayments,
+  remaining_balance: summary.remainingBalance,
+  payment_status: summary.paymentStatus,
+};
+
 async function createInvoice(req, res, invoiceType) {
-  const { orderId } = req.params;
   const body = req.body || {};
   const client = await pool.connect();
-
   try {
     await client.query('BEGIN');
-    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`invoice:${orderId}:${invoiceType}`]);
-
-    const existing = await getActiveInvoice(orderId, invoiceType, client);
-    if (existing) {
-      const summary = await syncOrderPaymentSummary(orderId, client);
-      await client.query('COMMIT');
-      return res.status(200).json({
-        success: true,
-        invoice: decorateInvoiceRow(existing, summary),
-        payment_summary: summary && {
-          total_verified_payments: summary.totalVerifiedPayments,
-          remaining_balance: summary.remainingBalance,
-          payment_status: summary.paymentStatus,
-        },
-        existing: true,
-      });
-    }
-
-    const paymentSummary = await calculatePaymentSummary(orderId, client);
-    const order = paymentSummary?.order;
-    if (!order) {
+    const found = await findOrder(req.params.orderId, client, { lock: true });
+    if (!found) {
       await client.query('ROLLBACK');
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
-    // A cancelled order has no receivable left (services/orderCancellation.js).
-    if (String(order.status || '').toLowerCase() === 'cancelled') {
+
+    const existing = await getActiveInvoice(found.id, invoiceType, client);
+    if (existing) {
+      const summary = await calculatePaymentSummary(found.id, client);
+      await client.query('COMMIT');
+      return res.status(200).json({ success: true, invoice: decorateInvoiceRow(existing, summary), payment_summary: summaryJson(summary), existing: true });
+    }
+
+    const paymentSummary = await calculatePaymentSummary(found.id, client);
+    if (String(found.status || '').toLowerCase() === 'cancelled') {
       await client.query('ROLLBACK');
       return res.status(400).json({ success: false, message: 'Cannot generate an invoice for a cancelled order' });
     }
-
     const totalOrderAmount = paymentSummary.orderGrandTotal;
     if (totalOrderAmount <= 0) {
       await client.query('ROLLBACK');
       return res.status(400).json({ success: false, message: 'Order total is required before generating an invoice' });
     }
 
-    let downPaymentAmount = 0;
-    let remainingBalanceAmount = 0;
-    let amountDue = 0;
+    let amountDue;
     let status = 'UNPAID';
-
     if (invoiceType === 'DOWN_PAYMENT') {
-      downPaymentAmount = toMoney(totalOrderAmount * DOWN_PAYMENT_RATE);
-      downPaymentAmount = Math.min(downPaymentAmount, totalOrderAmount);
-      remainingBalanceAmount = Math.max(0, toMoney(totalOrderAmount - downPaymentAmount));
-      amountDue = downPaymentAmount;
+      amountDue = Math.min(toMoney(totalOrderAmount * DOWN_PAYMENT_RATE), totalOrderAmount);
     } else {
-      const paidDownPaymentResult = await client.query(`
-        SELECT COALESCE(SUM(amount_paid), 0) AS paid
-        FROM invoices
-        WHERE order_id = $1
-          AND invoice_type = 'DOWN_PAYMENT'
-          AND status = ANY($2::varchar[])
-      `, [orderId, PAID_STATUSES]);
-      const paidDownPayment = toMoney(paidDownPaymentResult.rows[0]?.paid);
-      if (paidDownPayment <= 0) {
+      const dp = await client.query(
+        `SELECT COALESCE(SUM(p.amount), 0) AS paid FROM payments p JOIN invoices i ON i.id = p.invoice_id
+         WHERE i.order_id = $1 AND i.type = 'DOWN_PAYMENT' AND i.status = ANY($2::text[])`, [found.id, PAID_STATUSES]);
+      if (toMoney(dp.rows[0]?.paid) <= 0) {
         await client.query('ROLLBACK');
-        return res.status(400).json({
-          success: false,
-          message: 'Down payment invoice must be paid before generating the remaining balance invoice',
-        });
+        return res.status(400).json({ success: false, message: 'Down payment invoice must be paid before generating the remaining balance invoice' });
       }
-      downPaymentAmount = paidDownPayment;
-      remainingBalanceAmount = paymentSummary.remainingBalance;
-      amountDue = remainingBalanceAmount;
+      amountDue = paymentSummary.remainingBalance;
       if (amountDue === 0) status = 'PAID';
     }
 
     const invoiceNumber = await generateInvoiceNumber(client, invoiceType);
-    const dueDate = body.due_date || null;
-    const createdBy = req.user?.user_id || null;
-
-    const result = await client.query(`
-      INSERT INTO invoices (
-        invoice_number, order_id, customer_id, invoice_type, status,
-        subtotal, delivery_fee, additional_fee, total_order_amount,
-        down_payment_amount, remaining_balance_amount, amount_due, amount_paid,
-        issued_at, due_date, paid_at, created_by, updated_by
-      )
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW(),$14,$15,$16,$16)
-      RETURNING *
-    `, [
-      invoiceNumber,
-      orderId,
-      order.customer_id || null,
-      invoiceType,
-      status,
-      order.subtotal,
-      order.delivery_fee,
-      order.additional_fee,
-      totalOrderAmount,
-      downPaymentAmount,
-      remainingBalanceAmount,
-      amountDue,
-      status === 'PAID' ? 0 : 0,
-      dueDate,
-      status === 'PAID' ? new Date() : null,
-      createdBy,
-    ]);
-
-    const syncedSummary = await syncOrderPaymentSummary(orderId, client);
+    const made = await client.query(
+      `INSERT INTO invoices (invoice_number, order_id, type, status, amount_due, due_on)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [invoiceNumber, found.id, invoiceType, status, amountDue, body.due_date || null]);
+    const { rows } = await client.query(`${INVOICE_SQL} WHERE i.id = $1`, [made.rows[0].id]);
+    const summary = await calculatePaymentSummary(found.id, client);
     await client.query('COMMIT');
-    res.status(201).json({
-      success: true,
-      invoice: decorateInvoiceRow(result.rows[0], syncedSummary),
-      payment_summary: syncedSummary && {
-        total_verified_payments: syncedSummary.totalVerifiedPayments,
-        remaining_balance: syncedSummary.remainingBalance,
-        payment_status: syncedSummary.paymentStatus,
-      },
-      existing: false,
-    });
+    res.status(201).json({ success: true, invoice: decorateInvoiceRow(rows[0], summary), payment_summary: summaryJson(summary), existing: false });
   } catch (error) {
-    await client.query('ROLLBACK');
-    if (error.code === '23505') {
-      const existing = await getActiveInvoice(orderId, invoiceType);
-      const summary = await syncOrderPaymentSummary(orderId);
-      return res.status(200).json({
-        success: true,
-        invoice: decorateInvoiceRow(existing, summary),
-        payment_summary: summary && {
-          total_verified_payments: summary.totalVerifiedPayments,
-          remaining_balance: summary.remainingBalance,
-          payment_status: summary.paymentStatus,
-        },
-        existing: true,
-      });
-    }
+    await client.query('ROLLBACK').catch(() => {});
     console.error('Error creating invoice:', error);
     res.status(500).json({ success: false, message: 'Failed to generate invoice' });
   } finally {
@@ -615,7 +333,7 @@ router.get('/invoices', verifyJwt(), staffOnly, async (req, res) => {
       params.push(`%${order}%`);
     }
     if (customer) {
-      clauses.push(`(o.name ILIKE $${index} OR oh.name ILIKE $${index} OR cd.name ILIKE $${index})`);
+      clauses.push(`i.customer_name ILIKE $${index}`);
       params.push(`%${customer}%`);
       index++;
     }
@@ -630,23 +348,20 @@ router.get('/invoices', verifyJwt(), staffOnly, async (req, res) => {
 
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const result = await pool.query(`
-      SELECT
-        i.*,
-        COALESCE(o.name, oh.name, cd.name) AS customer_name,
-        COALESCE(o.email_address, oh.email_address, cd.email_address) AS customer_email,
-        COALESCE(o.order_date, oh.order_date) AS order_date,
-        COALESCE(o.expected_delivery, oh.expected_delivery) AS expected_delivery
-      FROM invoices i
-      LEFT JOIN orders o ON i.order_id = o.order_id
-      LEFT JOIN order_history oh ON i.order_id = oh.order_id
-      LEFT JOIN customer_details cd ON i.customer_id = cd.customer_id
+      SELECT * FROM (
+        SELECT inv.*, cu.full_name AS customer_name, cu.email AS customer_email,
+               (o.placed_at AT TIME ZONE 'Asia/Manila')::date AS order_date, o.expected_delivery_on AS expected_delivery
+        FROM (${INVOICE_SQL}) inv
+        JOIN orders o ON o.id = inv.order_db_id
+        JOIN customers cu ON cu.id = o.customer_id
+      ) i
       ${where}
       ORDER BY i.issued_at DESC, i.id DESC
       LIMIT 200
     `, params);
 
     const invoices = await Promise.all(result.rows.map(async (invoice) => (
-      decorateInvoiceRow(invoice, await calculatePaymentSummary(invoice.order_id))
+      decorateInvoiceRow(invoice, await calculatePaymentSummary(invoice.order_db_id))
     )));
 
     res.json({ success: true, invoices });
@@ -669,25 +384,14 @@ router.get('/invoices/:id', verifyJwt(), staffOnly, async (req, res) => {
 
 router.get('/orders/:orderId/invoices', verifyJwt(), staffOnly, async (req, res) => {
   try {
-    const result = await pool.query(`
-      SELECT
-        i.*,
-        COALESCE(o.name, oh.name, cd.name) AS customer_name,
-        COALESCE(o.email_address, oh.email_address, cd.email_address) AS customer_email
-      FROM invoices i
-      LEFT JOIN orders o ON i.order_id = o.order_id
-      LEFT JOIN order_history oh ON i.order_id = oh.order_id
-      LEFT JOIN customer_details cd ON i.customer_id = cd.customer_id
-      WHERE i.order_id = $1
-      ORDER BY i.issued_at DESC, i.id DESC
-    `, [req.params.orderId]);
-    const summary = await syncOrderPaymentSummary(req.params.orderId);
-    const invoices = result.rows.map((invoice) => decorateInvoiceRow(invoice, summary));
-    res.json({ success: true, invoices, payment_summary: summary && {
-      total_verified_payments: summary.totalVerifiedPayments,
-      remaining_balance: summary.remainingBalance,
-      payment_status: summary.paymentStatus,
-    } });
+    const found = await findOrder(req.params.orderId);
+    if (!found) return res.json({ success: true, invoices: [], payment_summary: null });
+    const result = await pool.query(
+      `SELECT inv.*, cu.full_name AS customer_name, cu.email AS customer_email
+       FROM (${INVOICE_SQL}) inv JOIN customers cu ON cu.id = inv.customer_id
+       WHERE inv.order_db_id = $1 ORDER BY inv.issued_at DESC, inv.id DESC`, [found.id]);
+    const summary = await calculatePaymentSummary(found.id);
+    res.json({ success: true, invoices: result.rows.map((invoice) => decorateInvoiceRow(invoice, summary)), payment_summary: summaryJson(summary) });
   } catch (error) {
     console.error('Error fetching order invoices:', error);
     res.status(500).json({ success: false, message: 'Failed to fetch order invoices' });
@@ -709,42 +413,28 @@ router.patch('/invoices/:id/status', verifyJwt(), staffOnly, async (req, res) =>
     if (!['DRAFT', 'ISSUED', 'UNPAID', 'CANCELLED'].includes(status)) {
       return res.status(400).json({ success: false, message: 'Invalid status update' });
     }
-
     await client.query('BEGIN');
-    if (status !== 'CANCELLED') {
-      // Re-opening an invoice of a cancelled order would bring back AR that
-      // the cancellation cleared.
-      const orderStatus = await client.query(`
-        SELECT o.status FROM invoices i JOIN all_orders o ON o.order_id = i.order_id WHERE i.id = $1
-      `, [req.params.id]);
-      if (String(orderStatus.rows[0]?.status || '').toLowerCase() === 'cancelled') {
-        await client.query('ROLLBACK');
-        return res.status(400).json({ success: false, message: 'Invoices of a cancelled order cannot be re-opened' });
-      }
-    }
-    const result = await client.query(`
-      UPDATE invoices
-      SET status = $1::varchar,
-          cancelled_at = CASE WHEN $1::varchar = 'CANCELLED' THEN NOW() ELSE cancelled_at END,
-          updated_by = $2,
-          updated_at = NOW()
-      WHERE id = $3
-      RETURNING *
-    `, [status, req.user?.user_id || null, req.params.id]);
-
-    if (!result.rows.length) {
+    const current = await client.query(
+      'SELECT i.id, i.order_id, o.status AS order_status FROM invoices i JOIN orders o ON o.id = i.order_id WHERE i.id = $1 FOR UPDATE OF i',
+      [req.params.id]);
+    if (!current.rows.length) {
       await client.query('ROLLBACK');
       return res.status(404).json({ success: false, message: 'Invoice not found' });
     }
-    const summary = await syncOrderPaymentSummary(result.rows[0].order_id, client);
+    // Re-opening an invoice of a cancelled order would bring back money the cancellation cleared.
+    if (status !== 'CANCELLED' && String(current.rows[0].order_status).toLowerCase() === 'cancelled') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ success: false, message: 'Invoices of a cancelled order cannot be re-opened' });
+    }
+    await client.query(
+      `UPDATE invoices SET status = $1, cancelled_at = CASE WHEN $1 = 'CANCELLED' THEN now() ELSE cancelled_at END, updated_at = now()
+       WHERE id = $2`, [status, req.params.id]);
+    const { rows } = await client.query(`${INVOICE_SQL} WHERE i.id = $1`, [req.params.id]);
+    const summary = await calculatePaymentSummary(current.rows[0].order_id, client);
     await client.query('COMMIT');
-    res.json({ success: true, invoice: decorateInvoiceRow(result.rows[0], summary), payment_summary: summary && {
-      total_verified_payments: summary.totalVerifiedPayments,
-      remaining_balance: summary.remainingBalance,
-      payment_status: summary.paymentStatus,
-    } });
+    res.json({ success: true, invoice: decorateInvoiceRow(rows[0], summary), payment_summary: summaryJson(summary) });
   } catch (error) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     console.error('Error updating invoice status:', error);
     res.status(500).json({ success: false, message: 'Failed to update invoice status' });
   } finally {
@@ -756,18 +446,15 @@ router.patch('/invoices/:id/mark-paid', verifyJwt(), staffOnly, proofUpload.sing
   const client = await pool.connect();
   let uploadedProof = null;
   try {
-    const {
-      amount_paid,
-      payment_method,
-      payment_provider,
-      payment_reference,
-      payment_notes,
-    } = req.body || {};
+    const { amount_paid, payment_method, payment_provider, payment_reference, payment_notes } = req.body || {};
 
     const invoice = await getInvoiceWithDetails(req.params.id);
     if (!invoice) return res.status(404).json({ success: false, message: 'Invoice not found' });
     if (invoice.status === 'CANCELLED') {
       return res.status(400).json({ success: false, message: 'Cancelled invoices cannot be marked as paid' });
+    }
+    if (invoice.status === 'PAID') {
+      return res.status(400).json({ success: false, message: 'This invoice is already paid' });
     }
     const amountPaid = toMoney(amount_paid);
     const requiredPaymentAmount = toMoney(invoice.invoice_amount || invoice.amount_due);
@@ -778,90 +465,32 @@ router.patch('/invoices/:id/mark-paid', verifyJwt(), staffOnly, proofUpload.sing
       return res.status(400).json({ success: false, message: 'Payment method is required' });
     }
 
-    if (req.file) {
-      uploadedProof = await uploadPaymentProof({
-        invoiceId: req.params.id,
-        file: req.file,
-        uploadedBy: req.user?.user_id || req.user?.customer_id || null,
-      });
-    }
+    if (req.file) uploadedProof = await uploadPaymentProof({ file: req.file });
 
     await client.query('BEGIN');
-    const previousResult = await client.query(`
-      SELECT payment_proof_storage_provider, payment_proof_storage_path
-      FROM invoices
-      WHERE id = $1
-      FOR UPDATE
-    `, [req.params.id]);
-    if (!previousResult.rows.length) {
+    const locked = await client.query('SELECT id, order_id FROM invoices WHERE id = $1 FOR UPDATE', [req.params.id]);
+    if (!locked.rows.length) {
       await client.query('ROLLBACK');
-      if (uploadedProof) await deletePaymentProof(uploadedProof.provider, uploadedProof.storagePath);
+      if (uploadedProof) await deletePaymentProof(uploadedProof.publicId);
       return res.status(404).json({ success: false, message: 'Invoice not found' });
     }
-    const previousProof = previousResult.rows[0];
-
-    const result = await client.query(`
-      UPDATE invoices
-      SET status = 'PAID',
-          amount_paid = $1,
-          payment_method = $2,
-          payment_reference = $3,
-          payment_notes = $4,
-          paid_at = NOW(),
-          updated_by = $5,
-          payment_provider = $6,
-          payment_proof_path = COALESCE($7, payment_proof_path),
-          payment_proof_original_name = COALESCE($8, payment_proof_original_name),
-          payment_proof_mime_type = COALESCE($9, payment_proof_mime_type),
-          payment_proof_storage_provider = COALESCE($10, payment_proof_storage_provider),
-          payment_proof_storage_path = COALESCE($11, payment_proof_storage_path),
-          payment_proof_file_size = COALESCE($12, payment_proof_file_size),
-          payment_proof_uploaded_at = COALESCE($13, payment_proof_uploaded_at),
-          payment_proof_uploaded_by = COALESCE($14, payment_proof_uploaded_by),
-          updated_at = NOW()
-      WHERE id = $15
-      RETURNING *
-    `, [
-      amountPaid,
-      payment_method || null,
-      payment_reference || null,
-      payment_notes || null,
-      req.user?.user_id || null,
-      payment_provider || null,
-      uploadedProof?.storagePath || null,
-      uploadedProof?.originalName || null,
-      uploadedProof?.mimeType || null,
-      uploadedProof?.provider || null,
-      uploadedProof?.storagePath || null,
-      uploadedProof?.fileSize || null,
-      uploadedProof ? new Date() : null,
-      req.user?.user_id || null,
-      req.params.id,
-    ]);
-
-    const summary = await syncOrderPaymentSummary(result.rows[0].order_id, client);
+    if (amountPaid > 0) {
+      const method = PAYMENT_METHODS.includes(payment_method) ? payment_method : 'Other';
+      const provider = payment_provider || (method !== payment_method ? payment_method : null) || null;
+      await client.query(
+        `INSERT INTO payments (invoice_id, amount, method, provider, reference_no, proof_url, proof_public_id, notes, staff_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, (SELECT id FROM staff WHERE id = $9))`,
+        [req.params.id, amountPaid, method, provider, payment_reference || null,
+          uploadedProof?.url || null, uploadedProof?.publicId || null, payment_notes || null, toStaffId(req.user?.user_id)]);
+    }
+    await client.query("UPDATE invoices SET status = 'PAID', updated_at = now() WHERE id = $1", [req.params.id]);
+    const { rows } = await client.query(`${INVOICE_SQL} WHERE i.id = $1`, [req.params.id]);
+    const summary = await calculatePaymentSummary(locked.rows[0].order_id, client);
     await client.query('COMMIT');
-
-    if (
-      uploadedProof
-      && previousProof.payment_proof_storage_path
-      && previousProof.payment_proof_storage_path !== uploadedProof.storagePath
-    ) {
-      deletePaymentProof(previousProof.payment_proof_storage_provider, previousProof.payment_proof_storage_path)
-        .catch((deleteError) => console.warn('Failed to delete replaced payment proof:', deleteError.message));
-    }
-
-    res.json({ success: true, invoice: decorateInvoiceRow(result.rows[0], summary), payment_summary: summary && {
-      total_verified_payments: summary.totalVerifiedPayments,
-      remaining_balance: summary.remainingBalance,
-      payment_status: summary.paymentStatus,
-    } });
+    res.json({ success: true, invoice: decorateInvoiceRow(rows[0], summary), payment_summary: summaryJson(summary) });
   } catch (error) {
-    await client.query('ROLLBACK');
-    if (uploadedProof) {
-      await deletePaymentProof(uploadedProof.provider, uploadedProof.storagePath)
-        .catch((deleteError) => console.warn('Failed to delete orphaned payment proof:', deleteError.message));
-    }
+    await client.query('ROLLBACK').catch(() => {});
+    if (uploadedProof) await deletePaymentProof(uploadedProof.publicId).catch(() => {});
     console.error('Error marking invoice paid:', error);
     res.status(500).json({ success: false, message: 'Failed to mark invoice as paid' });
   } finally {
@@ -872,50 +501,23 @@ router.patch('/invoices/:id/mark-paid', verifyJwt(), staffOnly, proofUpload.sing
 router.get('/invoices/:id/payment-proof', verifyJwt(), async (req, res) => {
   try {
     const result = await pool.query(
-      `SELECT
-         id,
-         customer_id,
-         payment_proof_path,
-         payment_proof_original_name,
-         payment_proof_mime_type,
-         payment_proof_storage_provider,
-         payment_proof_storage_path
-       FROM invoices
-       WHERE id = $1`,
-      [req.params.id]
-    );
+      `SELECT o.customer_id, p.proof_url, p.proof_public_id
+       FROM invoices i JOIN orders o ON o.id = i.order_id
+       LEFT JOIN LATERAL (SELECT proof_url, proof_public_id FROM payments WHERE invoice_id = i.id AND proof_url IS NOT NULL
+                          ORDER BY paid_at DESC, id DESC LIMIT 1) p ON true
+       WHERE i.id = $1`, [req.params.id]);
     const proof = result.rows[0];
-    if (!proof) {
-      return res.status(404).json({ success: false, message: 'Invoice not found' });
-    }
+    if (!proof) return res.status(404).json({ success: false, message: 'Invoice not found' });
     const isStaff = req.user?.role && STAFF_INVOICE_ROLES.includes(req.user.role);
     const isOwner = req.user?.customer_id && Number(req.user.customer_id) === Number(proof.customer_id);
-    if (!isStaff && !isOwner) {
-      return res.status(403).json({ success: false, message: 'Forbidden: proof access denied' });
-    }
-    if (!proof.payment_proof_storage_path && !proof.payment_proof_path) {
-      return res.status(404).json({ success: false, message: 'Payment proof not found' });
-    }
-
-    if (proof.payment_proof_storage_path) {
-      const file = await getPaymentProofBuffer(
-        proof.payment_proof_storage_provider,
-        proof.payment_proof_storage_path
-      );
-      res.setHeader('Content-Type', proof.payment_proof_mime_type || 'application/octet-stream');
-      res.setHeader('Content-Disposition', `inline; filename="${proof.payment_proof_original_name || path.basename(proof.payment_proof_storage_path)}"`);
-      return res.send(file);
-    }
-
-    const legacyUploadDir = path.resolve(__dirname, '..', 'uploads', 'invoice-proofs');
-    const absolutePath = path.resolve(__dirname, '..', proof.payment_proof_path);
-    if (!absolutePath.startsWith(legacyUploadDir)) {
-      return res.status(400).json({ success: false, message: 'Invalid proof file path' });
-    }
-    if (!fs.existsSync(absolutePath)) {
-      return res.status(404).json({ success: false, message: 'Legacy payment proof file not found' });
-    }
-    res.download(absolutePath, proof.payment_proof_original_name || path.basename(absolutePath));
+    if (!isStaff && !isOwner) return res.status(403).json({ success: false, message: 'Forbidden: proof access denied' });
+    if (!proof.proof_url) return res.status(404).json({ success: false, message: 'Payment proof not found' });
+    const file = await getPaymentProofBuffer(proof.proof_url, proof.proof_public_id);
+    const name = path.basename(String(proof.proof_url).split('?')[0]);
+    const ext = path.extname(name).toLowerCase();
+    res.setHeader('Content-Type', ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg');
+    res.setHeader('Content-Disposition', `inline; filename="${name}"`);
+    res.send(file);
   } catch (error) {
     console.error('Error downloading payment proof:', error);
     res.status(500).json({ success: false, message: 'Failed to download payment proof' });

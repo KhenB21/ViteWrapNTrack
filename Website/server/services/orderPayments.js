@@ -47,35 +47,20 @@ const REQUIRE_FULL_PAYMENT_BEFORE = [
   'completed',
 ];
 
-async function getOrderPaymentState(orderId, client = pool) {
-  const orderResult = await client.query(
-    'SELECT total_cost FROM orders WHERE order_id = $1',
-    [orderId]
-  );
-  if (orderResult.rows.length === 0) return null;
-
-  // The authoritative grand total lives on the invoices (it includes delivery
-  // and additional fees); orders.total_cost is the products-only figure and is
-  // the fallback for an order that has no invoice yet.
-  const totalsResult = await client.query(`
-    SELECT
-      MAX(total_order_amount) AS grand_total,
-      COALESCE(SUM(
-        CASE
-          WHEN amount_paid > 0 THEN amount_paid
-          WHEN invoice_type = 'DOWN_PAYMENT' THEN down_payment_amount
-          WHEN invoice_type = 'REMAINING_BALANCE' THEN GREATEST(total_order_amount - down_payment_amount, 0)
-          ELSE 0
-        END
-      ) FILTER (WHERE status = ANY($2::varchar[])), 0) AS total_paid,
-      BOOL_OR(invoice_type = 'DOWN_PAYMENT' AND status = ANY($2::varchar[])) AS down_payment_paid,
-      COUNT(*) FILTER (WHERE invoice_type = 'DOWN_PAYMENT') AS down_payment_invoices
-    FROM invoices
-    WHERE order_id = $1 AND status <> 'CANCELLED'
-  `, [orderId, PAID_STATUSES]);
-
-  const row = totalsResult.rows[0] || {};
-  const grandTotal = toMoney(row.grand_total) || toMoney(orderResult.rows[0].total_cost);
+async function getOrderPaymentState(orderRef, client = pool) {
+  const { rows } = await client.query(`
+    SELECT o.id, ot.total_amount,
+           COALESCE((SELECT SUM(ib.amount_paid) FROM invoices i JOIN invoice_balances ib ON ib.invoice_id = i.id
+                     WHERE i.order_id = o.id AND i.status = ANY($3::text[])), 0) AS total_paid,
+           EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id AND i.type = 'DOWN_PAYMENT' AND i.status = ANY($3::text[])) AS down_payment_paid,
+           EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id AND i.type = 'DOWN_PAYMENT' AND i.status <> 'CANCELLED') AS has_dp
+    FROM orders o JOIN order_totals ot ON ot.order_id = o.id
+    WHERE o.order_number = $1 OR ($2::bigint IS NOT NULL AND o.id = $2::bigint)
+    LIMIT 1`, [String(orderRef), /^\d+$/.test(String(orderRef)) ? String(orderRef) : null, PAID_STATUSES]);
+  if (!rows.length) return null;
+  const row = rows[0];
+  // The grand total is the order's items (prices frozen when the order was placed).
+  const grandTotal = toMoney(row.total_amount);
   const totalPaid = toMoney(row.total_paid);
   const remainingBalance = Math.max(0, toMoney(grandTotal - totalPaid));
 
@@ -85,7 +70,7 @@ async function getOrderPaymentState(orderId, client = pool) {
     remainingBalance,
     downPaymentDue: toMoney(grandTotal * DOWN_PAYMENT_RATE),
     downPaymentPaid: Boolean(row.down_payment_paid),
-    hasDownPaymentInvoice: Number(row.down_payment_invoices) > 0,
+    hasDownPaymentInvoice: Boolean(row.has_dp),
     fullyPaid: grandTotal > 0 && remainingBalance === 0,
   };
 }

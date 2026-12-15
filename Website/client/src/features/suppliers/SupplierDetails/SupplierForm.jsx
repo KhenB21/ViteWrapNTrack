@@ -1,13 +1,14 @@
 import React, { useState } from "react";
 import Sidebar from "../../../components/Sidebar/Sidebar";
 import "./SupplierForm.css"; // Make sure to create this CSS file
+import { avatarSrc } from '../../../lib/images';
 
 // --- TopBar implementation from SupplierDetails.js ---
 function getProfilePictureUrl() {
   const user = JSON.parse(localStorage.getItem("user"));
   if (!user) return "/placeholder-profile.png";
-  if (user.profile_picture_data) {
-    return `data:image/jpeg;base64,${user.profile_picture_data}`;
+  if (avatarSrc(user)) {
+    return avatarSrc(user);
   }
   return "/placeholder-profile.png";
 }

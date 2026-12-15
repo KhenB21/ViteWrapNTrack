@@ -2,7 +2,8 @@ const express = require('express');
 const router = express.Router();
 const multer = require('multer');
 const pool = require('../config/db');
-const bcrypt = require('bcrypt');
+const { createLogin, setPassword, setEmail, deleteLogin } = require('../services/supabaseAuth');
+const { uploadImage, removeImage } = require('../services/images');
 const verifyJwt = require('../middleware/verifyJwt')();
 const requireRole = require('../middleware/requireRole');
 
@@ -30,471 +31,193 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // Apply admin-only access to all routes
 router.use(verifyJwt, requireRole(['admin']));
 
-// GET /api/account-management/users - Get all users (including archived)
+// Old "users" fields from the staff table. name = first + last name.
+const STAFF_FIELDS = `
+  s.id::int AS user_id,
+  TRIM(CONCAT_WS(' ', s.first_name, NULLIF(s.last_name, '-'))) AS name,
+  s.first_name, NULLIF(s.last_name, '-') AS last_name, s.username, s.email,
+  s.phone AS phone_number, s.department, s.address, s.notes, r.code AS role,
+  s.is_active, (s.archived_at IS NOT NULL) AS is_archived, s.archived_at,
+  s.last_login_at AS last_login, s.avatar_url, NULL AS profile_picture_data,
+  s.created_at, s.updated_at`;
+const staffById = (id) => pool.query(
+  `SELECT ${STAFF_FIELDS} FROM staff s JOIN roles r ON r.id = s.role_id WHERE s.id = $1`, [id]);
+
+const splitName = (first, last, name) => {
+  if (first || last) return { first: (first || '').trim() || 'Staff', last: (last || '').trim() || '-' };
+  const parts = String(name || '').trim().split(/\s+/);
+  return { first: parts[0] || 'Staff', last: parts.slice(1).join(' ') || '-' };
+};
+
 router.get('/users', async (req, res) => {
   try {
-    const { includeArchived = false, search = '', role = '', status = '' } = req.query;
-    
-    let query = `
-      SELECT
-        user_id,
-        name,
-        first_name,
-        last_name,
-        username,
-        email,
-        phone_number,
-        department,
-        role,
-        is_active,
-        is_archived,
-        created_at,
-        updated_at
-      FROM users
-      WHERE 1=1
-    `;
-    
-    const queryParams = [];
-    let paramCount = 0;
-    
-    // Filter by archived status
-    if (includeArchived === 'false') {
-      query += ` AND (is_archived IS NULL OR is_archived = false)`;
-    }
-    
-    // Search functionality
+    const { includeArchived = 'false', search = '', role = '', status = '' } = req.query;
+    const where = ['1=1'];
+    const params = [];
+    if (String(includeArchived) === 'false') where.push('s.archived_at IS NULL');
     if (search) {
-      paramCount++;
-      query += ` AND (name ILIKE $${paramCount} OR email ILIKE $${paramCount})`;
-      queryParams.push(`%${search}%`);
+      params.push(`%${search}%`);
+      where.push(`(CONCAT_WS(' ', s.first_name, s.last_name) ILIKE $${params.length} OR s.username ILIKE $${params.length} OR s.email ILIKE $${params.length})`);
     }
-    
-    // Filter by role
-    if (role) {
-      paramCount++;
-      query += ` AND role = $${paramCount}`;
-      queryParams.push(role);
-    }
-    
-    // Filter by status
-    if (status === 'active') {
-      query += ` AND is_active = true`;
-    } else if (status === 'inactive') {
-      query += ` AND is_active = false`;
-    }
-    
-    query += ` ORDER BY created_at DESC`;
-    
-    const result = await pool.query(query, queryParams);
-    
-    res.json({
-      success: true,
-      users: result.rows,
-      total: result.rows.length
-    });
+    if (role) { params.push(role); where.push(`r.code = $${params.length}`); }
+    if (status === 'active') where.push('s.is_active');
+    else if (status === 'inactive') where.push('NOT s.is_active');
+    const result = await pool.query(
+      `SELECT ${STAFF_FIELDS} FROM staff s JOIN roles r ON r.id = s.role_id
+       WHERE ${where.join(' AND ')} ORDER BY s.created_at DESC`, params);
+    res.json({ success: true, users: result.rows, total: result.rows.length });
   } catch (error) {
-    console.error('Error fetching users:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch users'
-    });
+    console.error('Error fetching users:', error.message);
+    res.status(500).json({ success: false, message: 'Failed to fetch users' });
   }
 });
 
-// GET /api/account-management/users/:id - Get specific user
 router.get('/users/:id', async (req, res) => {
   try {
-    const { id } = req.params;
-    
-    const result = await pool.query(`
-      SELECT
-        user_id,
-        name,
-        first_name,
-        last_name,
-        username,
-        email,
-        phone_number,
-        department,
-        address,
-        notes,
-        role,
-        is_active,
-        is_archived,
-        created_at,
-        updated_at,
-        profile_picture_data
-      FROM users
-      WHERE user_id = $1
-    `, [id]);
-
-    if (result.rows.length > 0 && result.rows[0].profile_picture_data) {
-      result.rows[0].profile_picture_data = result.rows[0].profile_picture_data.toString('base64');
-    }
-    
-    if (result.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found'
-      });
-    }
-    
-    res.json({
-      success: true,
-      user: result.rows[0]
-    });
+    const result = await staffById(req.params.id);
+    if (!result.rows.length) return res.status(404).json({ success: false, message: 'User not found' });
+    res.json({ success: true, user: result.rows[0] });
   } catch (error) {
-    console.error('Error fetching user:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch user'
-    });
+    console.error('Error fetching user:', error.message);
+    res.status(500).json({ success: false, message: 'Failed to fetch user' });
   }
 });
 
-// POST /api/account-management/users - Create new user
 router.post('/users', upload.single('profilePicture'), async (req, res) => {
+  const { name, first_name, last_name, username, email, phone_number, department, address, notes, password, role } = req.body;
+  const resolvedName = deriveName(first_name, last_name, name);
+  if (!resolvedName || !email || !password || !role) {
+    return res.status(400).json({ success: false, message: 'Name, email, password, and role are required' });
+  }
+  if (!EMAIL_REGEX.test(email)) return res.status(400).json({ success: false, message: 'Please enter a valid email address' });
+  if (!VALID_ROLES.includes(role)) return res.status(400).json({ success: false, message: 'Invalid role' });
+
+  // The login name: the username if given, otherwise the full name (as before).
+  const loginName = (username && username.trim()) || resolvedName;
+  let authUserId = null;
   try {
-    const {
-      name, first_name, last_name, username, email, phone_number,
-      department, address, notes, password, role
-    } = req.body;
-
-    const resolvedName = deriveName(first_name, last_name, name);
-
-    // Validation
-    if (!resolvedName || !email || !password || !role) {
-      return res.status(400).json({
-        success: false,
-        message: 'Name, email, password, and role are required'
-      });
+    if ((await pool.query('SELECT 1 FROM staff WHERE lower(email) = lower($1)', [email])).rows.length) {
+      return res.status(400).json({ success: false, message: 'Email already exists' });
     }
-
-    if (!EMAIL_REGEX.test(email)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please enter a valid email address'
-      });
+    if ((await pool.query('SELECT 1 FROM staff WHERE lower(username) = lower($1)', [loginName])).rows.length) {
+      return res.status(400).json({ success: false, message: 'Username already exists' });
     }
-
-    if (!VALID_ROLES.includes(role)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid role'
-      });
-    }
-
-    // Check if email already exists
-    const existingUser = await pool.query(
-      'SELECT user_id FROM users WHERE email = $1',
-      [email]
-    );
-
-    if (existingUser.rows.length > 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'Email already exists'
-      });
-    }
-
-    // Check if username already exists (only when provided — column is nullable)
-    if (username && username.trim()) {
-      const existingUsername = await pool.query(
-        'SELECT user_id FROM users WHERE username = $1',
-        [username.trim()]
-      );
-      if (existingUsername.rows.length > 0) {
-        return res.status(400).json({
-          success: false,
-          message: 'Username already exists'
-        });
-      }
-    }
-
-    // Hash password
-    const saltRounds = 10;
-    const passwordHash = await bcrypt.hash(password, saltRounds);
-    const profilePictureData = req.file ? req.file.buffer : null;
-
-    // Create user
-    const result = await pool.query(`
-      INSERT INTO users (
-        name, first_name, last_name, username, email, phone_number,
-        department, address, notes, password_hash, role,
-        profile_picture_data, is_active, is_archived
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true, false)
-      RETURNING user_id, name, first_name, last_name, username, email, phone_number,
-                department, address, notes, role, is_active, is_archived, created_at
-    `, [
-      resolvedName, first_name || null, last_name || null, username?.trim() || null,
-      email, phone_number || null, department || null, address || null, notes || null,
-      passwordHash, role, profilePictureData
-    ]);
-
-    res.status(201).json({
-      success: true,
-      message: 'User created successfully',
-      user: result.rows[0]
-    });
+    authUserId = await createLogin(email, password, { confirmed: true });
+    const avatar = req.file ? await uploadImage(req.file.buffer, 'avatars') : null;
+    const { first, last } = splitName(first_name, last_name, resolvedName);
+    const created = await pool.query(
+      `INSERT INTO staff (auth_user_id, role_id, first_name, last_name, username, email, phone, department, address, notes, avatar_url, avatar_public_id)
+       VALUES ($1, (SELECT id FROM roles WHERE code = $2), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+      [authUserId, role, first, last, loginName, email, phone_number || null, department || null, address || null, notes || null,
+        avatar?.url || null, avatar?.public_id || null]);
+    const user = (await staffById(created.rows[0].id)).rows[0];
+    res.status(201).json({ success: true, message: 'User created successfully', user });
   } catch (error) {
-    console.error('Error creating user:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to create user'
-    });
+    if (authUserId) deleteLogin(authUserId).catch(() => {});
+    if (error.code === 'EMAIL_TAKEN') return res.status(400).json({ success: false, message: 'Email already exists' });
+    if (error.code === 'WEAK_PASSWORD') return res.status(400).json({ success: false, message: error.message });
+    console.error('Error creating user:', error.message);
+    res.status(500).json({ success: false, message: 'Failed to create user' });
   }
 });
 
-// PUT /api/account-management/users/:id - Update user
 router.put('/users/:id', upload.single('profilePicture'), async (req, res) => {
+  const { id } = req.params;
+  const { name, first_name, last_name, username, email, phone_number, department, address, notes, role, is_active } = req.body;
   try {
-    const { id } = req.params;
-    const {
-      name, first_name, last_name, username, email, phone_number,
-      department, address, notes, role, is_active
-    } = req.body;
-
-    // Check if user exists
-    const existingUser = await pool.query(
-      'SELECT user_id FROM users WHERE user_id = $1',
-      [id]
-    );
-
-    if (existingUser.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found'
-      });
+    const existing = await pool.query('SELECT email, auth_user_id, avatar_public_id FROM staff WHERE id = $1', [id]);
+    if (!existing.rows.length) return res.status(404).json({ success: false, message: 'User not found' });
+    if (email && !EMAIL_REGEX.test(email)) return res.status(400).json({ success: false, message: 'Please enter a valid email address' });
+    if (email && (await pool.query('SELECT 1 FROM staff WHERE lower(email) = lower($1) AND id <> $2', [email, id])).rows.length) {
+      return res.status(400).json({ success: false, message: 'Email already exists' });
     }
-
-    if (email && !EMAIL_REGEX.test(email)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please enter a valid email address'
-      });
+    if (username && username.trim() && (await pool.query('SELECT 1 FROM staff WHERE lower(username) = lower($1) AND id <> $2', [username.trim(), id])).rows.length) {
+      return res.status(400).json({ success: false, message: 'Username already exists' });
     }
+    if (role && !VALID_ROLES.includes(role)) return res.status(400).json({ success: false, message: 'Invalid role' });
 
-    // Check if email is being changed and if it already exists
-    if (email) {
-      const emailCheck = await pool.query(
-        'SELECT user_id FROM users WHERE email = $1 AND user_id != $2',
-        [email, id]
-      );
-
-      if (emailCheck.rows.length > 0) {
-        return res.status(400).json({
-          success: false,
-          message: 'Email already exists'
-        });
-      }
+    const sets = [];
+    const vals = [];
+    const add = (col, val) => { vals.push(val); sets.push(`${col} = $${vals.length}`); };
+    if (first_name !== undefined || last_name !== undefined || name) {
+      const { first, last } = splitName(first_name, last_name, name);
+      if (first_name !== undefined || name) add('first_name', first);
+      if (last_name !== undefined || name) add('last_name', last);
     }
-
-    // Check if username is being changed and if it already exists
-    if (username && username.trim()) {
-      const usernameCheck = await pool.query(
-        'SELECT user_id FROM users WHERE username = $1 AND user_id != $2',
-        [username.trim(), id]
-      );
-
-      if (usernameCheck.rows.length > 0) {
-        return res.status(400).json({
-          success: false,
-          message: 'Username already exists'
-        });
-      }
+    if (username !== undefined && username.trim()) add('username', username.trim());
+    if (email) add('email', email);
+    if (phone_number !== undefined) add('phone', phone_number || null);
+    if (department !== undefined) add('department', department || null);
+    if (address !== undefined) add('address', address || null);
+    if (notes !== undefined) add('notes', notes || null);
+    if (role) { vals.push(role); sets.push(`role_id = (SELECT id FROM roles WHERE code = $${vals.length})`); }
+    if (is_active !== undefined) add('is_active', is_active === 'true' || is_active === true);
+    let newAvatar = null;
+    if (req.file) {
+      newAvatar = await uploadImage(req.file.buffer, 'avatars');
+      add('avatar_url', newAvatar.url);
+      add('avatar_public_id', newAvatar.public_id);
     }
+    if (!sets.length) return res.status(400).json({ success: false, message: 'No fields to update' });
 
-    // Validate role if provided
-    if (role && !VALID_ROLES.includes(role)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid role'
-      });
+    if (email && email.toLowerCase() !== existing.rows[0].email.toLowerCase() && existing.rows[0].auth_user_id) {
+      await setEmail(existing.rows[0].auth_user_id, email);
     }
-
-    const resolvedName = (first_name || last_name) ? deriveName(first_name, last_name, name) : name;
-
-    // Build update query dynamically
-    const updateFields = [];
-    const updateValues = [];
-    let paramCount = 0;
-
-    const addField = (column, value) => {
-      paramCount++;
-      updateFields.push(`${column} = $${paramCount}`);
-      updateValues.push(value);
-    };
-
-    if (resolvedName) addField('name', resolvedName);
-    if (first_name !== undefined) addField('first_name', first_name || null);
-    if (last_name !== undefined) addField('last_name', last_name || null);
-    if (username !== undefined) addField('username', username?.trim() || null);
-    if (email) addField('email', email);
-    if (phone_number !== undefined) addField('phone_number', phone_number || null);
-    if (department !== undefined) addField('department', department || null);
-    if (address !== undefined) addField('address', address || null);
-    if (notes !== undefined) addField('notes', notes || null);
-    if (role) addField('role', role);
-    if (is_active !== undefined) addField('is_active', is_active === 'true' || is_active === true);
-    if (req.file) addField('profile_picture_data', req.file.buffer);
-
-    if (updateFields.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'No fields to update'
-      });
-    }
-
-    paramCount++;
-    updateValues.push(id);
-
-    const result = await pool.query(`
-      UPDATE users
-      SET ${updateFields.join(', ')}, updated_at = NOW()
-      WHERE user_id = $${paramCount}
-      RETURNING user_id, name, first_name, last_name, username, email, phone_number,
-                department, address, notes, role, is_active, is_archived, created_at
-    `, updateValues);
-
-    res.json({
-      success: true,
-      message: 'User updated successfully',
-      user: result.rows[0]
-    });
+    vals.push(id);
+    await pool.query(`UPDATE staff SET ${sets.join(', ')} WHERE id = $${vals.length}`, vals);
+    if (newAvatar) removeImage(existing.rows[0].avatar_public_id);
+    const user = (await staffById(id)).rows[0];
+    res.json({ success: true, message: 'User updated successfully', user });
   } catch (error) {
-    console.error('Error updating user:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to update user'
-    });
+    console.error('Error updating user:', error.message);
+    res.status(500).json({ success: false, message: 'Failed to update user' });
   }
 });
 
-// PUT /api/account-management/users/:id/password - Reset password
 router.put('/users/:id/password', async (req, res) => {
+  const { password } = req.body;
+  if (!password) return res.status(400).json({ success: false, message: 'Password is required' });
   try {
-    const { id } = req.params;
-    const { password } = req.body;
-    
-    if (!password) {
-      return res.status(400).json({
-        success: false,
-        message: 'Password is required'
-      });
-    }
-    
-    // Check if user exists
-    const existingUser = await pool.query(
-      'SELECT user_id FROM users WHERE user_id = $1',
-      [id]
-    );
-    
-    if (existingUser.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found'
-      });
-    }
-    
-    // Hash new password
-    const saltRounds = 10;
-    const passwordHash = await bcrypt.hash(password, saltRounds);
-    
-    // Update password
-    await pool.query(
-      'UPDATE users SET password_hash = $1, updated_at = NOW() WHERE user_id = $2',
-      [passwordHash, id]
-    );
-    
-    res.json({
-      success: true,
-      message: 'Password updated successfully'
-    });
+    const { rows } = await pool.query('SELECT auth_user_id FROM staff WHERE id = $1', [req.params.id]);
+    if (!rows.length) return res.status(404).json({ success: false, message: 'User not found' });
+    if (!rows[0].auth_user_id) return res.status(400).json({ success: false, message: 'This account has no login yet' });
+    await setPassword(rows[0].auth_user_id, password);
+    res.json({ success: true, message: 'Password updated successfully' });
   } catch (error) {
-    console.error('Error updating password:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to update password'
-    });
+    console.error('Error updating password:', error.message);
+    res.status(500).json({ success: false, message: 'Failed to update password' });
   }
 });
 
-// PUT /api/account-management/users/:id/archive - Archive user
 router.put('/users/:id/archive', async (req, res) => {
   try {
-    const { id } = req.params;
-    
-    // Check if user exists
-    const existingUser = await pool.query(
-      'SELECT user_id, name FROM users WHERE user_id = $1',
-      [id]
-    );
-    
-    if (existingUser.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found'
-      });
+    if (Number(req.params.id) === Number(req.user.user_id)) {
+      return res.status(400).json({ success: false, message: 'You cannot archive your own account' });
     }
-    
-    // Archive user
-    await pool.query(
-      'UPDATE users SET is_archived = true, is_active = false, archived_at = NOW() WHERE user_id = $1',
-      [id]
-    );
-    
-    res.json({
-      success: true,
-      message: `User ${existingUser.rows[0].name} has been archived successfully`
-    });
+    const { rows } = await pool.query(
+      `UPDATE staff SET archived_at = now(), is_active = false WHERE id = $1
+       RETURNING TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, '-'))) AS name`, [req.params.id]);
+    if (!rows.length) return res.status(404).json({ success: false, message: 'User not found' });
+    res.json({ success: true, message: `User ${rows[0].name} has been archived successfully` });
   } catch (error) {
-    console.error('Error archiving user:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to archive user'
-    });
+    console.error('Error archiving user:', error.message);
+    res.status(500).json({ success: false, message: 'Failed to archive user' });
   }
 });
 
-// PUT /api/account-management/users/:id/restore - Restore user
 router.put('/users/:id/restore', async (req, res) => {
   try {
-    const { id } = req.params;
-    
-    // Check if user exists and is archived
-    const existingUser = await pool.query(
-      'SELECT user_id, name FROM users WHERE user_id = $1 AND is_archived = true',
-      [id]
-    );
-    
-    if (existingUser.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found or not archived'
-      });
-    }
-    
-    // Restore user
-    await pool.query(
-      'UPDATE users SET is_archived = false, is_active = true, restored_at = NOW() WHERE user_id = $1',
-      [id]
-    );
-    
-    res.json({
-      success: true,
-      message: `User ${existingUser.rows[0].name} has been restored successfully`
-    });
+    const { rows } = await pool.query(
+      `UPDATE staff SET archived_at = NULL, is_active = true WHERE id = $1 AND archived_at IS NOT NULL
+       RETURNING TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, '-'))) AS name`, [req.params.id]);
+    if (!rows.length) return res.status(404).json({ success: false, message: 'User not found or not archived' });
+    res.json({ success: true, message: `User ${rows[0].name} has been restored successfully` });
   } catch (error) {
-    console.error('Error restoring user:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to restore user'
-    });
+    console.error('Error restoring user:', error.message);
+    res.status(500).json({ success: false, message: 'Failed to restore user' });
   }
 });
 
-// GET /api/account-management/roles - Get available roles
 router.get('/roles', async (req, res) => {
   try {
     const roles = [
@@ -523,64 +246,32 @@ router.get('/roles', async (req, res) => {
 router.get('/users-check-availability', async (req, res) => {
   try {
     const { email, username, excludeId } = req.query;
+    const exclude = Number(excludeId) || 0;
     const result = { emailTaken: false, usernameTaken: false };
-
     if (email) {
-      const params = excludeId ? [email, excludeId] : [email];
-      const query = excludeId
-        ? 'SELECT user_id FROM users WHERE email = $1 AND user_id != $2'
-        : 'SELECT user_id FROM users WHERE email = $1';
-      const emailResult = await pool.query(query, params);
-      result.emailTaken = emailResult.rows.length > 0;
+      result.emailTaken = (await pool.query('SELECT 1 FROM staff WHERE lower(email) = lower($1) AND id <> $2', [email, exclude])).rows.length > 0;
     }
-
     if (username && username.trim()) {
-      const params = excludeId ? [username.trim(), excludeId] : [username.trim()];
-      const query = excludeId
-        ? 'SELECT user_id FROM users WHERE username = $1 AND user_id != $2'
-        : 'SELECT user_id FROM users WHERE username = $1';
-      const usernameResult = await pool.query(query, params);
-      result.usernameTaken = usernameResult.rows.length > 0;
+      result.usernameTaken = (await pool.query('SELECT 1 FROM staff WHERE lower(username) = lower($1) AND id <> $2', [username.trim(), exclude])).rows.length > 0;
     }
-
     res.json({ success: true, ...result });
   } catch (error) {
-    console.error('Error checking availability:', error);
     res.status(500).json({ success: false, message: 'Failed to check availability' });
   }
 });
 
-// GET /api/account-management/roles/:role/permissions - Read-only feature list for a role
+// What a role may do (from role_permissions).
 router.get('/roles/:role/permissions', async (req, res) => {
+  const { role } = req.params;
+  if (!VALID_ROLES.includes(role)) return res.status(400).json({ success: false, message: 'Invalid role' });
   try {
-    const { role } = req.params;
-
-    if (!VALID_ROLES.includes(role)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid role'
-      });
-    }
-
-    const result = await pool.query(`
-      SELECT f.feature_id, f.name
-      FROM role_feature_access rfa
-      JOIN features f ON f.feature_id = rfa.feature_id
-      WHERE rfa.role = $1
-      ORDER BY f.name
-    `, [role]);
-
-    res.json({
-      success: true,
-      role,
-      permissions: result.rows
-    });
+    const result = await pool.query(
+      `SELECT p.id AS feature_id, p.code AS name, p.description
+       FROM roles r JOIN role_permissions rp ON rp.role_id = r.id JOIN permissions p ON p.id = rp.permission_id
+       WHERE r.code = $1 ORDER BY p.code`, [role]);
+    res.json({ success: true, role, permissions: result.rows });
   } catch (error) {
-    console.error('Error fetching role permissions:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch role permissions'
-    });
+    res.status(500).json({ success: false, message: 'Failed to fetch role permissions' });
   }
 });
 

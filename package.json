@@ -11,6 +11,9 @@
     "dev:api": "pnpm --filter @wnt/api dev",
     "build": "pnpm --filter @wnt/web build",
     "start": "pnpm --filter @wnt/api start",
-    "db:up": "docker compose up -d db"
+    "db:up": "docker compose up -d db",
+    "db:setup": "pnpm --filter @wnt/api db:setup",
+    "db:setup:sample": "pnpm --filter @wnt/api db:setup --sample",
+    "db:setup:reset-empty": "pnpm --filter @wnt/api db:setup --sample --reset-empty"
   }
 }

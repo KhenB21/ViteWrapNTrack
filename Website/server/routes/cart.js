@@ -3,6 +3,7 @@ const router = express.Router();
 const pool = require('../config/db');
 const verifyJwt = require('../middleware/verifyJwt');
 const NotificationService = require('../services/notificationService');
+const { createOrder } = require('../services/orders');
 
 // Apply authentication middleware to all routes
 router.use(verifyJwt());
@@ -40,20 +41,21 @@ router.get('/', async (req, res) => {
     }
 
     const result = await pool.query(`
-      SELECT 
-        cc.cart_id,
-        cc.sku,
-        ii.name as product_name,
-        ii.description,
-        ii.unit_price,
-        ii.image_data,
-        ii.quantity as available_stock,
+      SELECT
+        p.id AS cart_id,
+        p.sku,
+        p.name as product_name,
+        p.description,
+        p.selling_price AS unit_price,
+        p.image_url,
+        NULL AS image_data,
+        p.stock_on_hand as available_stock,
         cc.quantity,
-        (ii.unit_price * cc.quantity) as total_price,
+        (p.selling_price * cc.quantity) as total_price,
         cc.added_at,
-        cc.updated_at
-      FROM customer_cart cc
-      JOIN inventory_items ii ON cc.sku = ii.sku
+        cc.added_at AS updated_at
+      FROM cart_items cc
+      JOIN products p ON p.id = cc.product_id
       WHERE cc.customer_id = $1
       ORDER BY cc.added_at DESC
     `, [customerId]);
@@ -102,7 +104,7 @@ router.post('/add', async (req, res) => {
 
     // Check if product exists and is available
     const productResult = await pool.query(
-      'SELECT sku, name, unit_price, quantity as stock_quantity FROM inventory_items WHERE sku = $1',
+      'SELECT id, sku, name, selling_price AS unit_price, stock_on_hand as stock_quantity FROM products WHERE sku = $1 AND archived_at IS NULL',
       [sku]
     );
 
@@ -122,8 +124,8 @@ router.post('/add', async (req, res) => {
 
     // Check if item already exists in cart
     const existingItem = await pool.query(
-      'SELECT quantity FROM customer_cart WHERE customer_id = $1 AND sku = $2',
-      [customerId, sku]
+      'SELECT quantity FROM cart_items WHERE customer_id = $1 AND product_id = $2',
+      [customerId, product.id]
     );
 
     if (existingItem.rows.length > 0) {
@@ -136,14 +138,14 @@ router.post('/add', async (req, res) => {
       }
 
       await pool.query(
-        'UPDATE customer_cart SET quantity = $1, updated_at = CURRENT_TIMESTAMP WHERE customer_id = $2 AND sku = $3',
-        [newQuantity, customerId, sku]
+        'UPDATE cart_items SET quantity = $1 WHERE customer_id = $2 AND product_id = $3',
+        [newQuantity, customerId, product.id]
       );
     } else {
       // Add new item to cart
       await pool.query(
-        'INSERT INTO customer_cart (customer_id, sku, quantity) VALUES ($1, $2, $3)',
-        [customerId, sku, quantity]
+        'INSERT INTO cart_items (customer_id, product_id, quantity) VALUES ($1, $2, $3)',
+        [customerId, product.id, quantity]
       );
     }
 
@@ -183,7 +185,7 @@ router.put('/update', async (req, res) => {
 
     // Check stock availability
     const productResult = await pool.query(
-      'SELECT name, quantity as stock_quantity FROM inventory_items WHERE sku = $1',
+      'SELECT id, name, stock_on_hand as stock_quantity FROM products WHERE sku = $1',
       [sku]
     );
 
@@ -204,14 +206,14 @@ router.put('/update', async (req, res) => {
     if (quantity === 0) {
       // Remove item from cart
       await pool.query(
-        'DELETE FROM customer_cart WHERE customer_id = $1 AND sku = $2',
-        [customerId, sku]
+        'DELETE FROM cart_items WHERE customer_id = $1 AND product_id = $2',
+        [customerId, productResult.rows[0].id]
       );
     } else {
       // Update quantity
       const result = await pool.query(
-        'UPDATE customer_cart SET quantity = $1, updated_at = CURRENT_TIMESTAMP WHERE customer_id = $2 AND sku = $3',
-        [quantity, customerId, sku]
+        'UPDATE cart_items SET quantity = $1 WHERE customer_id = $2 AND product_id = $3',
+        [quantity, customerId, productResult.rows[0].id]
       );
 
       if (result.rowCount === 0) {
@@ -257,7 +259,7 @@ router.delete('/remove', async (req, res) => {
     }
 
     const result = await pool.query(
-      'DELETE FROM customer_cart WHERE customer_id = $1 AND sku = $2',
+      'DELETE FROM cart_items WHERE customer_id = $1 AND product_id = (SELECT id FROM products WHERE sku = $2)',
       [customerId, sku]
     );
 
@@ -295,7 +297,7 @@ router.delete('/clear', async (req, res) => {
     }
 
     await pool.query(
-      'DELETE FROM customer_cart WHERE customer_id = $1',
+      'DELETE FROM cart_items WHERE customer_id = $1',
       [customerId]
     );
 
@@ -326,7 +328,7 @@ router.get('/count', async (req, res) => {
     }
 
     const result = await pool.query(
-      'SELECT get_cart_item_count($1) as item_count',
+      'SELECT COALESCE(SUM(quantity), 0) AS item_count FROM cart_items WHERE customer_id = $1',
       [customerId]
     );
 
@@ -385,7 +387,7 @@ router.post('/checkout', async (req, res) => {
 
     // Get customer details
     const customerResult = await client.query(
-      'SELECT name, email_address, phone_number FROM customer_details WHERE customer_id = $1',
+      'SELECT full_name AS name, email AS email_address, phone AS phone_number FROM customers WHERE id = $1',
       [customerId]
     );
 
@@ -399,36 +401,13 @@ router.post('/checkout', async (req, res) => {
 
     const customer = customerResult.rows[0];
 
-    // Get cart items
+    // Get cart items (prices are frozen onto the order lines below)
     const cartResult = await client.query(`
-      SELECT 
-        cc.sku,
-        ii.name,
-        ii.unit_price,
-        cc.quantity
-      FROM customer_cart cc
-      JOIN inventory_items ii ON cc.sku = ii.sku
+      SELECT p.id AS product_id, p.sku, p.name, p.selling_price AS unit_price, p.cost_price, cc.quantity
+      FROM cart_items cc
+      JOIN products p ON p.id = cc.product_id
       WHERE cc.customer_id = $1
     `, [customerId]);
-
-    // Every order ships in a box: at least one cart item must be a product staff
-    // published under Packaging (same rule as the mobile/website gift builder).
-    if (cartResult.rows.length > 0) {
-      const boxResult = await client.query(`
-        SELECT 1
-        FROM customer_cart cc
-        JOIN public.available_inventory ai ON ai.sku = cc.sku AND ai.category = 'packaging'
-        WHERE cc.customer_id = $1
-        LIMIT 1
-      `, [customerId]);
-      if (boxResult.rows.length === 0) {
-        await client.query('ROLLBACK');
-        return res.status(400).json({
-          success: false,
-          message: 'Your order has no box. Every order must include one box from Packaging. Orders with only products cannot be placed.'
-        });
-      }
-    }
 
     if (cartResult.rows.length === 0) {
       await client.query('ROLLBACK');
@@ -438,54 +417,47 @@ router.post('/checkout', async (req, res) => {
       });
     }
 
-    // Calculate total cost
-    const totalCost = cartResult.rows.reduce((sum, item) => 
+    // Every order ships in a box: at least one cart item must be a product staff
+    // published under Packaging (same rule as the mobile/website gift builder).
+    const boxResult = await client.query(`
+      SELECT 1
+      FROM cart_items cc
+      JOIN shop_listings sl ON sl.product_id = cc.product_id
+      JOIN categories c ON c.id = sl.category_id AND c.slug = 'packaging'
+      WHERE cc.customer_id = $1
+      LIMIT 1
+    `, [customerId]);
+    if (boxResult.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        success: false,
+        message: 'Your order has no box. Every order must include one box from Packaging. Orders with only products cannot be placed.'
+      });
+    }
+
+    const totalCost = cartResult.rows.reduce((sum, item) =>
       sum + (parseFloat(item.unit_price) * item.quantity), 0
     );
 
-    // Generate order ID
-    const orderId = `#CO${Date.now()}`;
-    // order_date is a DATE column: use today's date in the Philippines. toISOString()
-    // is UTC, which stamped orders placed before 8:00 AM with the previous day.
-    const orderDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
+    const order = await createOrder(client, {
+      customerId,
+      source: 'storefront',
+      status: 'Order Placed',
+      expectedDelivery: expected_delivery || null,
+      remarks: remarks || null,
+      paymentMethod: payment_method,
+      paymentType: payment_type,
+      accountName: customer.name,
+      items: cartResult.rows.map((i) => ({
+        productId: i.product_id, quantity: i.quantity,
+        price: Number(i.unit_price) || 0, cost: i.cost_price == null ? null : Number(i.cost_price),
+      })),
+      shipTo: { name: customer.name, phone: customer.phone_number, address: shipping_address },
+      note: 'Order created from cart checkout',
+    });
+    const orderId = order.order_number;
 
-    // Create order
-    await client.query(`
-      INSERT INTO orders (
-        order_id, name, shipped_to, order_date, expected_delivery,
-        status, shipping_address, total_cost, payment_type, payment_method,
-        account_name, remarks, telephone, cellphone, email_address,
-        customer_id, order_placed_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
-    `, [
-      orderId, customer.name, customer.name, orderDate,
-      expected_delivery, 'Order Placed', shipping_address, totalCost,
-      payment_type, payment_method, customer.name, remarks,
-      customer.phone_number, customer.phone_number, customer.email_address,
-      customerId, new Date()
-    ]);
-
-    // Add order products
-    for (const item of cartResult.rows) {
-      await client.query(`
-        INSERT INTO order_products (order_id, sku, quantity, profit_margin, profit_estimation, unit_price, cost_price)
-        VALUES ($1, $2::text, $3, 0, 0,
-          COALESCE((SELECT unit_price FROM inventory_items WHERE sku = $2::text), 0),
-          (SELECT cost_price FROM inventory_items WHERE sku = $2::text))
-      `, [orderId, item.sku, item.quantity]);
-    }
-
-    // Clear cart
-    await client.query(
-      'DELETE FROM customer_cart WHERE customer_id = $1',
-      [customerId]
-    );
-
-    // Add to status history
-    await client.query(`
-      INSERT INTO order_status_history (order_id, old_status, new_status, updated_by, notes)
-      VALUES ($1, NULL, 'Order Placed', NULL, 'Order created from cart checkout')
-    `, [orderId]);
+    await client.query('DELETE FROM cart_items WHERE customer_id = $1', [customerId]);
 
     await client.query('COMMIT');
 

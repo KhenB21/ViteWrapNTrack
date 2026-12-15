@@ -1,3 +1,4 @@
+const L = require('../db/legacy');
 // services/reportService.js
 //
 // Shared calculation engine for the Monthly and Yearly Sales & Inventory
@@ -94,12 +95,12 @@ async function getSalesSummary(pool, start, end) {
   const r = await pool.query(`
     WITH period_orders AS (
       SELECT o.order_id, o.status, o.total_cost
-      FROM all_orders o
+      FROM ${L.allOrders} o
       WHERE o.order_date::date BETWEEN $1 AND $2
     ),
     lines AS (
       SELECT op.quantity, op.unit_price, op.cost_price
-      FROM all_order_products op
+      FROM ${L.allOrderProducts} op
       JOIN period_orders po ON po.order_id = op.order_id
       WHERE po.status IN ${REVENUE_STATUSES}
     ),
@@ -151,7 +152,7 @@ async function getDailySalesSeries(pool, start, end) {
       SELECT o.order_date::date AS d,
         COALESCE(SUM(o.total_cost) FILTER (WHERE o.status IN ${REVENUE_STATUSES}), 0)
           + COALESCE(SUM(rd.amount) FILTER (WHERE o.status = 'Cancelled'), 0) AS revenue
-      FROM all_orders o
+      FROM ${L.allOrders} o
       LEFT JOIN retained_deposits rd ON rd.order_id = o.order_id::text
       WHERE o.order_date::date BETWEEN $1 AND $2
       GROUP BY o.order_date::date
@@ -177,7 +178,7 @@ async function getMonthlySalesSeries(pool, year) {
           + COALESCE(SUM(rd.amount) FILTER (WHERE o.status = 'Cancelled'), 0) AS revenue,
         COUNT(*) AS orders_all,
         COUNT(*) FILTER (WHERE o.status IN ${REVENUE_STATUSES}) AS orders_revenue
-      FROM all_orders o
+      FROM ${L.allOrders} o
       LEFT JOIN retained_deposits rd ON rd.order_id = o.order_id::text
       WHERE EXTRACT(YEAR FROM o.order_date::date) = $1::int
       GROUP BY 1
@@ -201,8 +202,8 @@ async function getProductPerformance(pool, start, end, limit = 100) {
   const r = await pool.query(`
     WITH lines AS (
       SELECT op.sku, op.quantity, op.unit_price, op.cost_price
-      FROM all_order_products op
-      JOIN all_orders o ON o.order_id = op.order_id
+      FROM ${L.allOrderProducts} op
+      JOIN ${L.allOrders} o ON o.order_id = op.order_id
       WHERE o.status IN ${REVENUE_STATUSES}
         AND o.order_date::date BETWEEN $1 AND $2
     ),
@@ -219,7 +220,7 @@ async function getProductPerformance(pool, start, end, limit = 100) {
     SELECT a.sku, i.name, i.category, a.units_sold, a.revenue, a.gross_profit, a.lines_missing_cost,
       CASE WHEN t.total_revenue > 0 THEN ROUND((a.revenue / t.total_revenue * 100)::numeric, 2) ELSE 0 END AS pct_of_sales
     FROM agg a
-    LEFT JOIN inventory_items i ON i.sku = a.sku
+    LEFT JOIN ${L.inventoryItems} i ON i.sku = a.sku
     CROSS JOIN total t
     ORDER BY a.revenue DESC
     LIMIT $3
@@ -306,9 +307,9 @@ async function getInventoryMovement(pool, start, end) {
   const soldR = await pool.query(`
     SELECT op.sku, i.name, i.quantity AS current_stock,
       SUM(op.quantity) AS units_sold
-    FROM all_order_products op
-    JOIN all_orders o ON o.order_id = op.order_id
-    LEFT JOIN inventory_items i ON i.sku = op.sku
+    FROM ${L.allOrderProducts} op
+    JOIN ${L.allOrders} o ON o.order_id = op.order_id
+    LEFT JOIN ${L.inventoryItems} i ON i.sku = op.sku
     WHERE o.status IN ${REVENUE_STATUSES}
       AND o.order_date::date BETWEEN $1 AND $2
     GROUP BY op.sku, i.name, i.quantity
@@ -321,7 +322,7 @@ async function getInventoryMovement(pool, start, end) {
     SELECT product_id AS sku,
       COALESCE(SUM(quantity) FILTER (WHERE movement_type = 'STOCK_IN'), 0) AS stock_in,
       COALESCE(SUM(quantity) FILTER (WHERE movement_type = 'STOCK_OUT'), 0) AS stock_out
-    FROM stock_movements
+    FROM ${L.stockMovements} stock_movements
     WHERE created_at::date BETWEEN $1 AND $2
     GROUP BY product_id
   `, [s, e]);
@@ -375,7 +376,7 @@ async function getArSummary(pool, start, end) {
       COALESCE(SUM(${outstandingAmountSql('i')}) FILTER (WHERE i.is_receivable), 0) AS outstanding
     FROM (
       SELECT inv.*, ${receivableInvoiceSql('inv')} AS is_receivable
-      FROM invoices inv
+      FROM ${L.invoices} inv
       WHERE inv.status <> 'CANCELLED' AND inv.issued_at::date BETWEEN $1 AND $2
     ) i
   `, [s, e]);
@@ -393,10 +394,10 @@ async function getOutstandingInvoices(pool, asOfDate) {
       i.invoice_number, i.order_id, i.amount_due, i.amount_paid, i.issued_at,
       COALESCE(o.name, oh.name, cd.name) AS customer_name,
       EXTRACT(DAY FROM ($1::timestamp - i.issued_at))::int AS age_days
-    FROM invoices i
-    LEFT JOIN orders o ON i.order_id = o.order_id
-    LEFT JOIN order_history oh ON i.order_id = oh.order_id
-    LEFT JOIN customer_details cd ON i.customer_id = cd.customer_id
+    FROM ${L.invoices} i
+    LEFT JOIN ${L.liveOrders} o ON i.order_id = o.order_id
+    LEFT JOIN ${L.historyOrders} oh ON i.order_id = oh.order_id
+    LEFT JOIN ${L.customerDetails} cd ON i.customer_id = cd.customer_id
     WHERE ${receivableInvoiceSql('i')} AND (i.amount_due - i.amount_paid) > 0
     ORDER BY i.issued_at ASC
   `, [toDateStr(asOfDate)]);

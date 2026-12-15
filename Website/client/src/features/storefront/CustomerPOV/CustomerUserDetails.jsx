@@ -4,6 +4,7 @@ import './CustomerUserDetails.css';
 import TopbarCustomer from '../../../components/TopbarCustomer';
 import api from '../../../lib/api';
 import { useAuth } from '../../../context/AuthContext';
+import { avatarSrc } from '../../../lib/images';
 
 const ORDER_STATUS_CLASS = {
   'Pending': 'pf-status-pending',
@@ -116,6 +117,7 @@ export default function CustomerUserDetails() {
             city: c.city || '',
             postal_code: c.postal_code || '',
             profile_picture_base64: c.profile_picture_base64 || '',
+            avatar_url: c.avatar_url || '',
             created_at: c.created_at || '',
             role: 'Customer',
             is_verified: !!c.is_verified
@@ -156,6 +158,7 @@ export default function CustomerUserDetails() {
             phone_number: e.phone_number || '',
             address: e.address || '',
             profile_picture_data: e.profile_picture_data || '',
+            avatar_url: e.avatar_url || '',
             created_at: e.created_at || e.createdAt || '',
             role: 'Employee'
           });
@@ -179,11 +182,11 @@ export default function CustomerUserDetails() {
 
   const getProfilePictureUrl = () => {
     if (previewUrl) return previewUrl;
-    if (userData.profile_picture_base64) {
-      return `data:image/jpeg;base64,${userData.profile_picture_base64}`;
+    if (avatarSrc(userData)) {
+      return avatarSrc(userData);
     }
-    if (userData.profile_picture_data) {
-      return `data:image/jpeg;base64,${userData.profile_picture_data}`;
+    if (avatarSrc(userData)) {
+      return avatarSrc(userData);
     }
     return '';
   };
@@ -415,9 +418,9 @@ export default function CustomerUserDetails() {
       }
 
       setUserData(prev => {
-        const updatedUser = { ...prev, profile_picture_data: response.data.profile_picture_data };
+        const updatedUser = { ...prev, avatar_url: response.data.avatar_url, profile_picture_data: response.data.profile_picture_data };
         const storedCustomer = JSON.parse(localStorage.getItem('customer'));
-        const updatedCustomer = { ...storedCustomer, profile_picture_data: response.data.profile_picture_data };
+        const updatedCustomer = { ...storedCustomer, avatar_url: response.data.avatar_url, profile_picture_data: response.data.profile_picture_data };
         localStorage.setItem('customer', JSON.stringify(updatedCustomer));
         return updatedUser;
       });

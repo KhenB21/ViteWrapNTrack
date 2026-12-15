@@ -8,6 +8,7 @@ import api from "../../../lib/api";
 import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import { useConfirm } from '../../../context/ConfirmContext';
+import { imageSrc } from '../../../lib/images';
 
 const UOMS_REQUIRING_CONVERSION = ['Dozen', 'Box', 'Bundle', 'Set', 'Kit'];
 
@@ -205,9 +206,9 @@ function ArchiveProductsContent() {
                         }
                       >
                         <td>
-                          {product.image_data ? (
+                          {imageSrc(product) ? (
                             <img
-                              src={`data:image/jpeg;base64,${product.image_data}`}
+                              src={imageSrc(product)}
                               alt={product.name}
                               className="product-img-thumb"
                               onError={(e) => {

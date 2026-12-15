@@ -11,6 +11,7 @@ import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import usePermissions from '../../../hooks/usePermissions';
 import { STOCK_REASONS, buildStockReason, validateStockReason } from '../../../constants/stockReasons';
+import { imageSrc } from '../../../lib/images';
 
 const EMPTY_STOCK_FORM = { type: 'STOCK_IN', quantity: '', reason: '', notes: '' };
 
@@ -311,9 +312,9 @@ export default function ProductDetails() {
                   onClick={() => navigate(`/product-details/${p.sku}`)}
                 >
                   <div className="product-thumb-container">
-                    {p.image_data ? (
+                    {imageSrc(p) ? (
                       <img 
-                        src={`data:image/jpeg;base64,${p.image_data}`}
+                        src={imageSrc(p)}
                         alt={p.name} 
                         className="product-thumb" 
                         onError={(e) => {
@@ -325,7 +326,7 @@ export default function ProductDetails() {
                     ) : null}
                     <div 
                       className="product-thumb-placeholder"
-                      style={{ display: p.image_data ? 'none' : 'flex' }}
+                      style={{ display: imageSrc(p) ? 'none' : 'flex' }}
                     >
                       <div className="placeholder-icon">📦</div>
                     </div>
@@ -379,9 +380,9 @@ export default function ProductDetails() {
                 <div className="product-header">
                   <div className="product-image-section">
                     <div className="main-image-container">
-                      {product.image_data ? (
+                      {imageSrc(product) ? (
                         <img 
-                          src={`data:image/jpeg;base64,${product.image_data}`} 
+                          src={imageSrc(product)} 
                           alt={product.name}
                           className="main-product-image"
                           onError={(e) => {
@@ -393,7 +394,7 @@ export default function ProductDetails() {
                       ) : null}
                       <div 
                         className="no-image-placeholder"
-                        style={{ display: product.image_data ? 'none' : 'flex' }}
+                        style={{ display: imageSrc(product) ? 'none' : 'flex' }}
                       >
                         <div className="no-image-icon">📦</div>
                         <p>No Image Available</p>

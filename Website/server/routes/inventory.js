@@ -19,53 +19,6 @@ const upload = multer({
   }
 });
 
-// GET /api/inventory/archived - Get all archived (soft-deleted) inventory items
-router.get('/archived', async (req, res) => {
-  try {
-    await ensureInventorySchema();
-    console.log('Archived inventory route called');
-    // Query for archived products with the same structure as active inventory
-    const result = await pool.query(`
-      WITH order_quantities AS (
-        SELECT
-          op.sku,
-          SUM(CASE
-            WHEN o.status NOT IN ('Order Received', 'Completed', 'Cancelled')
-            THEN op.quantity
-            ELSE 0
-          END) AS ordered_quantity,
-          SUM(CASE
-            WHEN o.status IN ('Order Received', 'Completed')
-            THEN op.quantity
-            ELSE 0
-          END) AS delivered_quantity
-        FROM order_products op
-        JOIN orders o ON op.order_id = o.order_id
-        GROUP BY op.sku
-      )
-      SELECT
-        ${inventorySelect},
-        COALESCE(oq.ordered_quantity, 0) AS ordered_quantity,
-        COALESCE(oq.delivered_quantity, 0) AS delivered_quantity
-      FROM inventory_items i
-      LEFT JOIN suppliers s ON i.supplier_id = s.supplier_id
-      LEFT JOIN order_quantities oq ON i.sku = oq.sku
-      WHERE i.is_active = false
-      ORDER BY i.name ASC
-    `);
-
-    console.log('Archived inventory query result:', result.rows.length, 'items found');
-
-    return res.json({
-      success: true,
-      archivedInventory: result.rows
-    });
-  } catch (error) {
-    console.error('Error fetching archived inventory:', { error: error.message, stack: error.stack });
-    return res.status(500).json({ success: false, message: 'Failed to fetch archived inventory' });
-  }
-});
-
 // Middleware to verify JWT token (reusing from existing patterns)
 const jwt = require('jsonwebtoken');
 
@@ -96,7 +49,6 @@ const verifyToken = (req, res, next) => {
 // Apply authentication middleware to all inventory routes except public ones
 // router.use(verifyToken);
 
-let schemaReady = false;
 
 const toNumberOrNull = (value) => {
   if (value === '' || value === null || typeof value === 'undefined') return null;
@@ -220,138 +172,6 @@ const getCategoryCode = (category = '') => {
   const compact = normalized.replace(/[^a-z0-9]/g, '').toUpperCase();
   return (compact || 'ITEM').slice(0, 5);
 };
-
-const ensureInventorySchema = async (client = pool) => {
-  if (schemaReady) return;
-
-  await client.query(`
-    ALTER TABLE inventory_items
-      ADD COLUMN IF NOT EXISTS id BIGSERIAL,
-      ADD COLUMN IF NOT EXISTS barcode_value TEXT,
-      ADD COLUMN IF NOT EXISTS qr_value TEXT,
-      ADD COLUMN IF NOT EXISTS reorder_level INTEGER NOT NULL DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS expirable BOOLEAN NOT NULL DEFAULT false,
-      ADD COLUMN IF NOT EXISTS expiration DATE,
-      ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-  `);
-
-  await client.query(`
-    UPDATE inventory_items
-    SET barcode_value = COALESCE(NULLIF(barcode_value, ''), sku),
-        qr_value = COALESCE(NULLIF(qr_value, ''), sku),
-        updated_at = COALESCE(updated_at, last_updated, NOW()),
-        created_at = COALESCE(created_at, last_updated, NOW()),
-        reorder_level = COALESCE(reorder_level, 0)
-  `);
-
-  await client.query(`
-    CREATE TABLE IF NOT EXISTS stock_movements (
-      id BIGSERIAL PRIMARY KEY,
-      product_id TEXT NOT NULL,
-      movement_type TEXT NOT NULL,
-      quantity INTEGER NOT NULL DEFAULT 0,
-      previous_quantity INTEGER,
-      new_quantity INTEGER,
-      reason TEXT,
-      performed_by TEXT,
-      source TEXT DEFAULT 'manual',
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `);
-  // Add source column if it was created before this migration
-  await client.query(`ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS source TEXT DEFAULT 'manual'`);
-
-  await client.query('CREATE INDEX IF NOT EXISTS idx_stock_movements_product_id ON stock_movements(product_id)');
-  await client.query('CREATE INDEX IF NOT EXISTS idx_stock_movements_created_at ON stock_movements(created_at DESC)');
-  await client.query('CREATE UNIQUE INDEX IF NOT EXISTS idx_inventory_barcode_value ON inventory_items(barcode_value) WHERE barcode_value IS NOT NULL');
-  await client.query('CREATE UNIQUE INDEX IF NOT EXISTS idx_inventory_qr_value ON inventory_items(qr_value) WHERE qr_value IS NOT NULL');
-
-  schemaReady = true;
-};
-
-const inventorySelect = `
-  i.id,
-  i.sku,
-  i.sku AS product_id,
-  i.name,
-  i.name AS product_name,
-  i.description,
-  i.category,
-  i.quantity,
-  i.unit_price,
-  i.cost_price,
-  i.last_updated,
-  i.uom,
-  i.uom AS unit,
-  i.conversion_qty,
-  i.expirable,
-  i.expiration,
-  i.supplier_id,
-  i.barcode_value,
-  i.qr_value,
-  i.reorder_level,
-  i.created_at,
-  i.updated_at,
-  CASE
-    WHEN i.quantity <= 0 THEN 'Out of Stock'
-    WHEN i.quantity <= COALESCE(i.reorder_level, 0) THEN 'Low Stock'
-    ELSE 'In Stock'
-  END AS stock_status,
-  s.name as supplier_name,
-  s.phone as supplier_phone,
-  s.website as supplier_website,
-  CASE
-    WHEN i.image_data IS NOT NULL THEN encode(i.image_data, 'base64')
-    ELSE NULL
-  END as image_data
-`;
-
-const generateSku = async (category, client = pool) => {
-  const categoryCode = getCategoryCode(category);
-  const result = await client.query(`
-    SELECT COALESCE(MAX(substring(sku FROM '-([0-9]{6})$')::INTEGER), 0) AS max_sequence
-    FROM inventory_items
-    WHERE sku ~ '-[0-9]{6}$'
-  `);
-  const nextSequence = Number(result.rows[0]?.max_sequence || 0) + 1;
-  return `${categoryCode}-${String(nextSequence).padStart(6, '0')}`;
-};
-
-const logStockMovement = async (client, {
-  sku,
-  movement_type,
-  quantity = 0,
-  previous_quantity = null,
-  new_quantity = null,
-  reason = null,
-  performed_by = null,
-  source = 'manual'
-}) => {
-  await client.query(`
-    INSERT INTO stock_movements (
-      product_id,
-      movement_type,
-      quantity,
-      previous_quantity,
-      new_quantity,
-      reason,
-      performed_by,
-      source
-    )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-  `, [
-    sku,
-    movement_type,
-    Number(quantity || 0),
-    previous_quantity,
-    new_quantity,
-    reason,
-    performed_by,
-    source || 'manual'
-  ]);
-};
-
 // Middleware: tries to verify JWT but never blocks — records performed_by when token present
 const optionalVerifyToken = (req, res, next) => {
   const authHeader = req.headers.authorization;
@@ -373,971 +193,433 @@ const canSeeCost = (req) => {
   return !CUSTOMER_ROLES.has(String(req.user.role || '').toLowerCase());
 };
 
-// GET /api/inventory - Get all inventory items (public route for order process)
+
+// ---- New-schema helpers -----------------------------------------------------
+const L = require('../db/legacy');
+const { moveStock, movementsSql, movementsWindow, toStaffId, categoryId } = require('../services/stock');
+const { uploadImage, removeImage } = require('../services/images');
+
+const actorId = (req) => toStaffId(req.user?.user_id ?? req.user?.id);
+
+// Products still on open orders vs. already delivered (same meaning as before).
+const ORDER_QTY_CTE = `
+  order_quantities AS (
+    SELECT oi.product_id,
+           SUM(CASE WHEN o.status NOT IN ('Order Received', 'Completed', 'Cancelled') THEN oi.quantity ELSE 0 END) AS ordered_quantity,
+           SUM(CASE WHEN o.status IN ('Order Received', 'Completed') THEN oi.quantity ELSE 0 END) AS delivered_quantity
+    FROM order_items oi JOIN orders o ON o.id = oi.order_id
+    GROUP BY oi.product_id
+  )`;
+
+const listProducts = (where) => pool.query(`
+  WITH ${ORDER_QTY_CTE}
+  SELECT i.*, COALESCE(oq.ordered_quantity, 0) AS ordered_quantity, COALESCE(oq.delivered_quantity, 0) AS delivered_quantity
+  FROM ${L.inventoryItems} i
+  LEFT JOIN order_quantities oq ON oq.product_id = i.id
+  WHERE ${where}
+  ORDER BY i.name ASC`);
+
+const getProduct = (client, sku, activeOnly = true) => client.query(
+  `SELECT i.* FROM ${L.inventoryItems} i WHERE i.sku = $1 ${activeOnly ? 'AND i.is_active' : ''}`, [sku]);
+
+const hideCost = (req, row) => (canSeeCost(req) ? row : (({ cost_price, ...rest }) => rest)(row));
+
+// Same SKU pattern as before: CATEGORYCODE-000001
+const generateSku = async (category, client) => {
+  const code = getCategoryCode(category);
+  const { rows } = await client.query(
+    `SELECT COALESCE(MAX(substring(sku FROM '-([0-9]{6})$')::int), 0) AS n FROM products WHERE sku ~ '-[0-9]{6}$'`);
+  return `${code}-${String(Number(rows[0].n) + 1).padStart(6, '0')}`;
+};
+
+const logActivity = (req, action, sku, details) => pool.query(
+  `INSERT INTO activity_logs (actor_type, actor_id, action, entity_type, entity_id, details)
+   VALUES ('staff', $1, $2, 'product', $3, $4)`,
+  [actorId(req), action, sku, details ? JSON.stringify(details) : null]
+).catch((e) => console.error('activity log failed:', e.message));
+
+// ---- Routes -----------------------------------------------------------------
+
+// GET /api/inventory/archived
+router.get('/archived', async (req, res) => {
+  try {
+    const result = await listProducts('NOT i.is_active');
+    return res.json({ success: true, archivedInventory: result.rows });
+  } catch (error) {
+    console.error('Error fetching archived inventory:', error.message);
+    return res.status(500).json({ success: false, message: 'Failed to fetch archived inventory' });
+  }
+});
+
+// GET /api/inventory  (public: the shop also lists products; cost is hidden from customers)
 router.get('/', optionalVerifyToken, async (req, res) => {
   try {
-    await ensureInventorySchema();
-    console.log('Inventory route called');
-
-    // `?images=none` returns image_data as NULL for every row. The default
-    // select base64-encodes each product's image inline, which makes this
-    // response grow with the size of the whole photo library — costly to
-    // serialise on the server and to hold in memory on the client. Callers
-    // that only need to LIST products (the customer order builder) ask for the
-    // slim payload and pull each picture from GET /api/inventory/:sku/image
-    // instead, which is binary and cacheable for a day.
-    // Opt-in, so every existing caller keeps the payload it expects.
-    const slimImages = String(req.query.images || '').toLowerCase() === 'none';
-    const selectColumns = slimImages
-      ? inventorySelect.replace(
-          /CASE\s+WHEN i\.image_data IS NOT NULL THEN encode\(i\.image_data, 'base64'\)\s+ELSE NULL\s+END as image_data/,
-          'NULL as image_data'
-        )
-      : inventorySelect;
-    // Optimized inventory query with better performance
-    const result = await pool.query(`
-      WITH order_quantities AS (
-        SELECT
-          op.sku,
-          SUM(CASE
-            WHEN o.status NOT IN ('Order Received', 'Completed', 'Cancelled')
-            THEN op.quantity
-            ELSE 0
-          END) AS ordered_quantity,
-          SUM(CASE
-            WHEN o.status IN ('Order Received', 'Completed')
-            THEN op.quantity
-            ELSE 0
-          END) AS delivered_quantity
-        FROM order_products op
-        JOIN orders o ON op.order_id = o.order_id
-        GROUP BY op.sku
-      )
-      SELECT
-        ${selectColumns},
-        COALESCE(oq.ordered_quantity, 0) AS ordered_quantity,
-        COALESCE(oq.delivered_quantity, 0) AS delivered_quantity
-      FROM inventory_items i
-      LEFT JOIN suppliers s ON i.supplier_id = s.supplier_id
-      LEFT JOIN order_quantities oq ON i.sku = oq.sku
-      WHERE i.is_active = true
-      ORDER BY i.name ASC
-    `);
-
-    console.log('Inventory query result:', result.rows.length, 'items found');
-    console.log('Sample inventory item:', result.rows[0]);
-
-    const showCost = canSeeCost(req);
-    const inventory = showCost
-      ? result.rows
-      : result.rows.map(({ cost_price, ...rest }) => rest);
-
-    return res.json({
-      success: true,
-      inventory
-    });
+    const result = await listProducts('i.is_active');
+    return res.json({ success: true, inventory: result.rows.map((r) => hideCost(req, r)) });
   } catch (error) {
-    console.error('Error fetching inventory:', { error: error.message, stack: error.stack });
+    console.error('Error fetching inventory:', error.message);
     return res.status(500).json({ success: false, message: 'Failed to fetch inventory' });
   }
 });
 
-// GET /api/inventory/scan/:code - Staff scanner lookup by SKU, barcode, or QR value
+// GET /api/inventory/scan/:code  (SKU, barcode or QR)
 router.get('/scan/:code', verifyToken, requireInventoryStaff, async (req, res) => {
   const { code } = req.params;
-
-  try {
-    await ensureInventorySchema();
-    const result = await pool.query(`
-      SELECT ${inventorySelect}
-      FROM inventory_items i
-      LEFT JOIN suppliers s ON i.supplier_id = s.supplier_id
-      WHERE i.is_active = true
-        AND (i.sku = $1 OR i.barcode_value = $2 OR i.qr_value = $3)
-      LIMIT 1
-    `, [code, code, code]);
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: 'No active product found for this scanned code'
-      });
-    }
-
-    return res.json({
-      success: true,
-      item: result.rows[0]
-    });
-  } catch (error) {
-    console.error('Error looking up scanned inventory code:', { code, error: error.message, stack: error.stack });
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to look up scanned code'
-    });
-  }
-});
-
-// GET /api/inventory/movements/:sku - Get stock movement history for one product
-router.get('/movements/:sku', async (req, res) => {
-  const { sku } = req.params;
-
-  try {
-    await ensureInventorySchema();
-    const result = await pool.query(`
-      SELECT id, product_id, movement_type, quantity, previous_quantity, new_quantity, reason, performed_by, created_at
-      FROM stock_movements
-      WHERE product_id = $1
-      ORDER BY created_at DESC
-      LIMIT 100
-    `, [sku]);
-
-    return res.json({
-      success: true,
-      movements: result.rows
-    });
-  } catch (error) {
-    console.error('Error fetching stock movements:', { sku, error: error.message, stack: error.stack });
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to fetch stock movements'
-    });
-  }
-});
-
-// GET /api/inventory/:sku - Get specific inventory item
-// Product images are stored exactly as uploaded, so the column holds a mix of
-// formats. Read the real one off the magic bytes rather than trusting a
-// hardcoded type — see the nosniff note in the route below.
-const detectImageMime = (buffer) => {
-  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return 'application/octet-stream';
-  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return 'image/png';
-  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
-  if (buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46) return 'image/gif';
-  if (buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
-  if (buffer.toString('ascii', 4, 8) === 'ftyp' && buffer.toString('ascii', 8, 12).startsWith('avif')) return 'image/avif';
-  // A leading '<' is almost always SVG; serve it as binary rather than
-  // image/svg+xml, which the browser would treat as an active document.
-  return 'application/octet-stream';
-};
-
-// GET /api/inventory/:sku/image - Serve a single product's image as binary,
-// so bulk list endpoints (order history, etc.) can skip embedding base64
-// image data per row and fetch it on demand instead.
-router.get('/:sku/image', async (req, res) => {
-  const { sku } = req.params;
   try {
     const result = await pool.query(
-      'SELECT image_data FROM inventory_items WHERE sku = $1',
-      [sku]
-    );
-
-    if (result.rows.length === 0 || !result.rows[0].image_data) {
-      return res.status(404).end();
+      `SELECT i.* FROM ${L.inventoryItems} i WHERE i.is_active AND (i.sku = $1 OR i.barcode_value = $1) LIMIT 1`, [code]);
+    if (!result.rows.length) {
+      return res.status(404).json({ success: false, message: 'No active product found for this scanned code' });
     }
-
-    const image = result.rows[0].image_data;
-
-    // Content-Type used to be hardcoded to image/jpeg, but uploads are stored
-    // as-is and most of them are PNG. That mismatch is fatal rather than
-    // cosmetic: the app sets X-Content-Type-Options: nosniff (helmet.noSniff),
-    // so the browser refuses to decode bytes that disagree with the declared
-    // type and every <img> pointing here failed.
-    res.set('Content-Type', detectImageMime(image));
-
-    // helmet's default Cross-Origin-Resource-Policy is same-origin, which
-    // blocks another origin from embedding this response in an <img> at all —
-    // and the website is served from a different origin than this API in both
-    // development (3000 vs 3001) and production (wrapntrack.xyz vs
-    // api.wrapntrack.xyz). These are public, unauthenticated product photos, so
-    // opt this response out.
-    res.set('Cross-Origin-Resource-Policy', 'cross-origin');
-    res.set('Cache-Control', 'public, max-age=86400');
-    return res.send(image);
+    return res.json({ success: true, item: result.rows[0] });
   } catch (error) {
-    console.error('Error fetching inventory item image:', { sku, error: error.message });
+    console.error('Error looking up scanned code:', code, error.message);
+    return res.status(500).json({ success: false, message: 'Failed to look up scanned code' });
+  }
+});
+
+// GET /api/inventory/movements/:sku
+router.get('/movements/:sku', async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT * FROM (${movementsSql} WHERE p.sku = $1 ${movementsWindow}) x ORDER BY created_at DESC, id DESC LIMIT 100`,
+      [req.params.sku]);
+    return res.json({ success: true, movements: result.rows });
+  } catch (error) {
+    console.error('Error fetching stock movements:', error.message);
+    return res.status(500).json({ success: false, message: 'Failed to fetch stock movements' });
+  }
+});
+
+// GET /api/inventory/:sku/image  -> the photo now lives in Cloudinary, so just point there.
+router.get('/:sku/image', async (req, res) => {
+  try {
+    const { rows } = await pool.query('SELECT image_url FROM products WHERE sku = $1', [req.params.sku]);
+    if (!rows.length || !rows[0].image_url) return res.status(404).end();
+    res.set('Cache-Control', 'public, max-age=86400');
+    return res.redirect(302, rows[0].image_url);
+  } catch (error) {
+    console.error('Error fetching product image:', error.message);
     return res.status(500).end();
   }
 });
 
+// GET /api/inventory/:sku
 router.get('/:sku', optionalVerifyToken, async (req, res) => {
-  const { sku } = req.params;
   try {
-    await ensureInventorySchema();
-    const result = await pool.query(`
-      SELECT
-        ${inventorySelect}
-      FROM inventory_items i
-      LEFT JOIN suppliers s ON i.supplier_id = s.supplier_id
-      WHERE i.sku = $1 AND i.is_active = true
-    `, [sku]);
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Item not found' });
-    }
-
-    const item = canSeeCost(req)
-      ? result.rows[0]
-      : (({ cost_price, ...rest }) => rest)(result.rows[0]);
-
-    return res.json({
-      success: true,
-      item
-    });
+    const result = await getProduct(pool, req.params.sku);
+    if (!result.rows.length) return res.status(404).json({ success: false, message: 'Item not found' });
+    return res.json({ success: true, item: hideCost(req, result.rows[0]) });
   } catch (error) {
-    console.error('Error fetching inventory item:', { sku, error: error.message, stack: error.stack });
+    console.error('Error fetching inventory item:', error.message);
     return res.status(500).json({ success: false, message: 'Failed to fetch item' });
   }
 });
 
-// POST /api/inventory/add-stock - Add stock to existing item
-router.post('/add-stock', optionalVerifyToken, requireStockAdjust, async (req, res) => {
-  const { sku, quantity, reason, source } = req.body;
-
-  console.log('Add stock request received:', { sku, quantity, reason });
-
-  const movementQuantity = Number(quantity);
-  if (!sku || !Number.isInteger(movementQuantity) || movementQuantity <= 0) {
-    return res.status(400).json({
-      success: false,
-      message: 'SKU and positive quantity are required'
-    });
+// POST /api/inventory/add-stock  and  /stock-out
+const stockRoute = (direction) => async (req, res) => {
+  const { sku, quantity, reason } = req.body;
+  const qty = Number(quantity);
+  if (!sku || !Number.isInteger(qty) || qty <= 0) {
+    return res.status(400).json({ success: false, message: 'SKU and positive quantity are required' });
   }
-
   const client = await pool.connect();
   try {
-    await ensureInventorySchema(client);
     await client.query('BEGIN');
-
-    // Check if item exists and is active
-    const existingItem = await client.query('SELECT sku, name, quantity FROM inventory_items WHERE sku = $1 AND is_active = true FOR UPDATE', [sku]);
-    if (existingItem.rows.length === 0) {
+    const found = await client.query('SELECT id, name FROM products WHERE sku = $1 AND archived_at IS NULL', [sku]);
+    if (!found.rows.length) {
       await client.query('ROLLBACK');
-      return res.status(404).json({
-        success: false,
-        message: 'Item not found'
-      });
+      return res.status(404).json({ success: false, message: 'Item not found' });
     }
-
-    const previousQuantity = Number(existingItem.rows[0].quantity || 0);
-    const newQuantity = previousQuantity + movementQuantity;
-
-    // Update quantity
-    const result = await client.query(`
-      UPDATE inventory_items
-      SET quantity = $1, last_updated = NOW(), updated_at = NOW()
-      WHERE sku = $2
-      RETURNING sku, name, quantity
-    `, [newQuantity, sku]);
-
-    await logStockMovement(client, {
-      sku,
-      movement_type: 'STOCK_IN',
-      quantity: movementQuantity,
-      previous_quantity: previousQuantity,
-      new_quantity: newQuantity,
-      reason,
-      performed_by: getActor(req),
-      source: source || 'manual'
+    const change = direction === 'in' ? qty : -qty;
+    const { previous, current } = await moveStock(client, {
+      productId: found.rows[0].id, type: direction, change, reason, staffId: actorId(req),
     });
-
     await client.query('COMMIT');
-
-    console.log('Stock added successfully:', result.rows[0]);
+    const product = { sku, name: found.rows[0].name, quantity: current };
     broadcastInventoryUpdate({
-      action: 'STOCK_IN',
-      sku,
-      product: result.rows[0],
-      previousQuantity,
-      newQuantity,
-      adjustmentQuantity: movementQuantity,
-      adjustmentType: 'ADD',
-      updatedBy: getActorInfo(req)
+      action: direction === 'in' ? 'STOCK_IN' : 'STOCK_OUT', sku, product,
+      previousQuantity: previous, newQuantity: current, adjustmentQuantity: qty,
+      adjustmentType: direction === 'in' ? 'ADD' : 'REMOVE', updatedBy: getActorInfo(req),
     });
-
     return res.json({
       success: true,
-      message: `Added ${quantity} units to ${sku}`,
-      product: result.rows[0]
+      message: direction === 'in' ? `Added ${qty} units to ${sku}` : `Removed ${qty} units from ${sku}`,
+      product,
     });
   } catch (error) {
-    await client.query('ROLLBACK');
-    console.error('Error adding stock:', { sku, quantity, error: error.message, stack: error.stack });
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to add stock'
-    });
+    await client.query('ROLLBACK').catch(() => {});
+    if (error.code === 'INSUFFICIENT_STOCK') {
+      return res.status(400).json({ success: false, message: 'Stock out cannot make inventory negative' });
+    }
+    console.error('Error changing stock:', sku, error.message);
+    return res.status(500).json({ success: false, message: direction === 'in' ? 'Failed to add stock' : 'Failed to remove stock' });
   } finally {
     client.release();
   }
-});
+};
+router.post('/add-stock', optionalVerifyToken, requireStockAdjust, stockRoute('in'));
+router.post('/stock-out', optionalVerifyToken, requireStockAdjust, stockRoute('out'));
 
-// POST /api/inventory/stock-out - Deduct stock from an existing item
-router.post('/stock-out', optionalVerifyToken, requireStockAdjust, async (req, res) => {
-  const { sku, quantity, reason, source } = req.body;
-  const movementQuantity = Number(quantity);
-
-  if (!sku || !Number.isInteger(movementQuantity) || movementQuantity <= 0) {
-    return res.status(400).json({
-      success: false,
-      message: 'SKU and positive quantity are required'
-    });
-  }
-
-  const client = await pool.connect();
-  try {
-    await ensureInventorySchema(client);
-    await client.query('BEGIN');
-
-    const existingItem = await client.query('SELECT sku, name, quantity FROM inventory_items WHERE sku = $1 AND is_active = true FOR UPDATE', [sku]);
-    if (existingItem.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({
-        success: false,
-        message: 'Item not found'
-      });
-    }
-
-    const previousQuantity = Number(existingItem.rows[0].quantity || 0);
-    const newQuantity = previousQuantity - movementQuantity;
-    if (newQuantity < 0) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({
-        success: false,
-        message: 'Stock out cannot make inventory negative'
-      });
-    }
-
-    const result = await client.query(`
-      UPDATE inventory_items
-      SET quantity = $1, last_updated = NOW(), updated_at = NOW()
-      WHERE sku = $2
-      RETURNING sku, name, quantity
-    `, [newQuantity, sku]);
-
-    await logStockMovement(client, {
-      sku,
-      movement_type: 'STOCK_OUT',
-      quantity: movementQuantity,
-      previous_quantity: previousQuantity,
-      new_quantity: newQuantity,
-      reason,
-      performed_by: getActor(req),
-      source: source || 'manual'
-    });
-
-    await client.query('COMMIT');
-    broadcastInventoryUpdate({
-      action: 'STOCK_OUT',
-      sku,
-      product: result.rows[0],
-      previousQuantity,
-      newQuantity,
-      adjustmentQuantity: movementQuantity,
-      adjustmentType: 'REMOVE',
-      updatedBy: getActorInfo(req)
-    });
-
-    return res.json({
-      success: true,
-      message: `Removed ${movementQuantity} units from ${sku}`,
-      product: result.rows[0]
-    });
-  } catch (error) {
-    await client.query('ROLLBACK');
-    console.error('Error removing stock:', { sku, quantity, error: error.message, stack: error.stack });
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to remove stock'
-    });
-  } finally {
-    client.release();
-  }
-});
-
-// POST /api/inventory - Create new inventory item OR update existing item
-router.post('/', optionalVerifyToken, requireInventoryWrite, upload.single('image'), async (req, res) => {
-  const {
-    sku,
-    name: rawName,
-    description,
-    category,
-    quantity,
-    unit_price,
-    cost_price,
-    image_data,
-    isUpdate,
-    supplier_id,
-    uom,
-    conversion_qty,
+// Reads the product form (multipart or JSON) into new-table values.
+function readForm(body) {
+  const blank = (v) => v === '' || v === null || typeof v === 'undefined';
+  const barcode = blank(body.barcode) ? null : String(body.barcode).trim();
+  const expirable = typeof body.expirable === 'undefined' ? undefined : toBoolean(body.expirable);
+  return {
+    name: typeof body.name === 'string' ? body.name.trim() : body.name,
+    description: blank(body.description) ? null : body.description,
+    category: body.category,
+    quantity: Math.max(0, Number(toNumberOrNull(body.quantity) || 0)),
+    unitPrice: toNumberOrNull(body.unit_price),
+    costPrice: toNumberOrNull(body.cost_price),
+    supplierId: toNumberOrNull(body.supplier_id),
+    uom: blank(body.uom) ? null : String(body.uom),
+    unitsPerUom: toNumberOrNull(body.conversion_qty),
     expirable,
-    expiration,
-    reorder_level,
-    barcode
-  } = req.body;
+    expiresOn: blank(body.expiration) ? null : body.expiration,
+    reorderLevel: blank(body.reorder_level) ? null : Math.max(0, Number(body.reorder_level) || 0),
+    barcode,
+    image: body.image_data || null,
+  };
+}
 
-  // Trim so "Envelope", " Envelope" and "Envelope " are recognized as the
-  // same product by the duplicate-name check below, and so future rows don't
-  // themselves become a source of the same near-duplicate problem.
-  const name = typeof rawName === 'string' ? rawName.trim() : rawName;
-  const barcodeValue = typeof barcode === 'undefined' || (typeof barcode === 'string' && barcode.trim() === '') ? null : String(barcode).trim();
+const RETURNING = `RETURNING sku`;
 
-  const isUpdateRequested = isUpdate === 'true' || isUpdate === true;
-  const expirableBool = toBoolean(expirable);
-  const conversionQty = toNumberOrNull(conversion_qty);
-  const supplierId = toNumberOrNull(supplier_id);
-  const uomValue = !uom || (typeof uom === 'string' && uom.trim() === '') ? null : uom;
-  const expirationDate = expiration === '' || typeof expiration === 'undefined' || expiration === null ? null : expiration;
-  const reorderLevel = Math.max(0, Number(toNumberOrNull(reorder_level) || 0));
-  const productQuantity = Math.max(0, Number(toNumberOrNull(quantity) || 0));
-  const unitPrice = Number(toNumberOrNull(unit_price) || 0);
-  // Original/acquisition price. Distinct from unit_price (what the customer
-  // pays): blank stays NULL so "never costed" is distinguishable from a
-  // genuine zero cost, which is what the margin queries in analytics.js key off.
-  const costPrice = toNumberOrNull(cost_price);
+async function saveImage(client, productId, file, dataUrl) {
+  const uploaded = await uploadImage(file ? file.buffer : dataUrl, 'products');
+  if (!uploaded) return;
+  const old = await client.query('SELECT image_public_id FROM products WHERE id = $1', [productId]);
+  await client.query('UPDATE products SET image_url = $1, image_public_id = $2 WHERE id = $3',
+    [uploaded.url, uploaded.public_id, productId]);
+  removeImage(old.rows[0]?.image_public_id);
+}
 
-  console.log('Inventory POST request:', { sku, isUpdate: isUpdateRequested, name, category });
+async function updateProduct(client, req, sku, f, { partial }) {
+  const existing = await client.query('SELECT id, stock_on_hand FROM products WHERE sku = $1 AND archived_at IS NULL FOR UPDATE', [sku]);
+  if (!existing.rows.length) return { status: 404, body: { success: false, message: partial ? 'Item not found' : 'Item not found for update' } };
+  const id = existing.rows[0].id;
 
-  if (!name || !category) {
-    return res.status(400).json({
-      success: false,
-      message: 'Product name and category are required'
-    });
+  if (f.barcode) {
+    const dup = await client.query('SELECT sku FROM products WHERE (barcode = $1 OR sku = $1) AND id <> $2', [f.barcode, id]);
+    if (dup.rows.length) return { status: 409, body: { success: false, message: 'This barcode is already assigned to another product.' } };
   }
+  if (f.name) {
+    const dup = await client.query('SELECT sku FROM products WHERE id <> $1 AND lower(trim(name)) = lower(trim($2)) LIMIT 1', [id, f.name]);
+    if (dup.rows.length) {
+      return { status: 409, body: { success: false, message: `A product named "${f.name}" already exists (SKU ${dup.rows[0].sku}). Choose a different name, or edit that product instead.` } };
+    }
+  }
+  const catId = f.category ? await categoryId(client, f.category) : null;
+  const expirable = f.expirable === undefined ? null : f.expirable;
+  await client.query(`
+    UPDATE products SET
+      name          = COALESCE($2, name),
+      description   = CASE WHEN $14 THEN COALESCE($3, description) ELSE $3 END,
+      category_id   = COALESCE($4, category_id),
+      selling_price = COALESCE($5, selling_price),
+      cost_price    = COALESCE($6, cost_price),
+      supplier_id   = CASE WHEN $14 THEN COALESCE($7, supplier_id) ELSE $7 END,
+      uom           = COALESCE($8, uom),
+      units_per_uom = COALESCE($9, units_per_uom),
+      is_expirable  = COALESCE($10, is_expirable),
+      expires_on    = CASE WHEN COALESCE($10, is_expirable) THEN COALESCE($11, CASE WHEN $14 THEN expires_on END) ELSE NULL END,
+      reorder_level = COALESCE($12, reorder_level),
+      barcode       = COALESCE($13, barcode)
+    WHERE id = $1`,
+    [id, f.name || null, f.description, catId, f.unitPrice, f.costPrice, f.supplierId, f.uom,
+      f.unitsPerUom ? Math.max(1, Math.round(f.unitsPerUom)) : null, expirable, f.expiresOn, f.reorderLevel, f.barcode, partial]);
 
+  // PUT may send a new total quantity: record the difference as an adjustment.
+  let previous = Number(existing.rows[0].stock_on_hand);
+  let current = previous;
+  if (partial && req.body.quantity !== undefined && req.body.quantity !== '' && req.body.quantity !== null) {
+    const target = Math.max(0, Number(req.body.quantity) || 0);
+    if (target !== previous) {
+      ({ current } = await moveStock(client, { productId: id, type: 'adjust', change: target - previous, reason: 'Quantity edited', staffId: actorId(req) }));
+    }
+  }
+  await saveImage(client, id, req.file, f.image);
+  const product = (await getProduct(client, sku)).rows[0];
+  return { status: 200, body: { success: true, message: 'Item updated successfully', product }, previous, current };
+}
+
+// POST /api/inventory  (create, or update when isUpdate=true)
+router.post('/', optionalVerifyToken, requireInventoryWrite, upload.single('image'), async (req, res) => {
+  const f = readForm(req.body);
+  const isUpdate = req.body.isUpdate === 'true' || req.body.isUpdate === true;
+  if (!f.name || !f.category) {
+    return res.status(400).json({ success: false, message: 'Product name and category are required' });
+  }
   const client = await pool.connect();
   try {
-    await ensureInventorySchema(client);
     await client.query('BEGIN');
-
-    let imageBuffer = null;
-    if (req.file) {
-      imageBuffer = req.file.buffer;
-    } else if (image_data) {
-      imageBuffer = Buffer.from(image_data.replace(/^data:image\/[a-z]+;base64,/, ''), 'base64');
-    }
-
-    if (isUpdateRequested) {
-      if (!sku) {
+    if (isUpdate) {
+      if (!req.body.sku) {
         await client.query('ROLLBACK');
-        return res.status(400).json({
-          success: false,
-          message: 'SKU is required for updates'
-        });
+        return res.status(400).json({ success: false, message: 'SKU is required for updates' });
       }
-
-      const existingItem = await client.query('SELECT sku, quantity FROM inventory_items WHERE sku = $1 AND is_active = true FOR UPDATE', [sku]);
-      if (existingItem.rows.length === 0) {
-        await client.query('ROLLBACK');
-        return res.status(404).json({
-          success: false,
-          message: 'Item not found for update'
-        });
-      }
-
-      if (barcodeValue) {
-        const existingBarcode = await client.query(
-          'SELECT sku FROM inventory_items WHERE (barcode_value = $1 OR qr_value = $1) AND sku != $2 AND is_active = true',
-          [barcodeValue, sku]
-        );
-        if (existingBarcode.rows.length > 0) {
-          await client.query('ROLLBACK');
-          return res.status(409).json({
-            success: false,
-            message: 'This barcode is already assigned to another product.'
-          });
-        }
-      }
-
-      // Renaming this product to match a DIFFERENT product's name (active or
-      // archived) would create the same kind of duplicate the create-time
-      // check prevents -- e.g. editing "Envelope Small" to just "Envelope"
-      // when an "Envelope" already exists elsewhere.
-      if (name) {
-        const duplicateName = await client.query(
-          `SELECT sku FROM inventory_items WHERE sku != $1 AND lower(trim(name)) = lower(trim($2)) LIMIT 1`,
-          [sku, name]
-        );
-        if (duplicateName.rows.length > 0) {
-          await client.query('ROLLBACK');
-          return res.status(409).json({
-            success: false,
-            message: `A product named "${name}" already exists (SKU ${duplicateName.rows[0].sku}). Choose a different name, or edit that product instead.`
-          });
-        }
-      }
-
-      const previousQuantity = Number(existingItem.rows[0].quantity || 0);
-      const result = await client.query(`
-        UPDATE inventory_items
-        SET name = $1,
-            description = $2,
-            category = $3,
-            unit_price = $4,
-            cost_price = COALESCE($14, cost_price),
-            image_data = COALESCE($5, image_data),
-            supplier_id = $6,
-            uom = $7,
-            conversion_qty = $8,
-            expirable = $9,
-            expiration = $10,
-            reorder_level = $11,
-            barcode_value = COALESCE($13, barcode_value),
-            last_updated = NOW(),
-            updated_at = NOW()
-        WHERE sku = $12
-        RETURNING sku, name, description, category, quantity, unit_price, cost_price, supplier_id, uom, conversion_qty, expirable, expiration, barcode_value, qr_value, reorder_level, created_at, updated_at
-      `, [name, description, category, unitPrice, imageBuffer, supplierId, uomValue, conversionQty, expirableBool, expirationDate, reorderLevel, sku, barcodeValue, costPrice]);
-
-      await logStockMovement(client, {
-        sku,
-        movement_type: 'PRODUCT_UPDATED',
-        quantity: 0,
-        previous_quantity: previousQuantity,
-        new_quantity: previousQuantity,
-        reason: 'Product details updated',
-        performed_by: getActor(req)
-      });
-
+      const out = await updateProduct(client, req, req.body.sku, f, { partial: false });
+      if (out.status !== 200) { await client.query('ROLLBACK'); return res.status(out.status).json(out.body); }
       await client.query('COMMIT');
-
+      logActivity(req, 'Product details updated', req.body.sku);
       broadcastInventoryUpdate({
-        action: 'PRODUCT_UPDATED',
-        sku,
-        product: result.rows[0],
-        previousQuantity,
-        newQuantity: previousQuantity,
-        adjustmentQuantity: 0,
-        adjustmentType: 'DETAILS',
-        updatedBy: getActorInfo(req)
+        action: 'PRODUCT_UPDATED', sku: req.body.sku, product: out.body.product, previousQuantity: out.previous,
+        newQuantity: out.current, adjustmentQuantity: 0, adjustmentType: 'DETAILS', updatedBy: getActorInfo(req),
       });
-
-      return res.json({
-        success: true,
-        message: 'Item updated successfully',
-        product: result.rows[0]
-      });
+      return res.json(out.body);
     }
 
-    // Guard against accidental duplicate products (e.g. a double-submitted Add
-    // Product request, or a client whose in-memory product list was stale) --
-    // this is the server-side check; the client-side name check in
-    // AddProductModal.js is a UX nicety only and was never enough on its own.
-    //
-    // Checked against ALL products, not just active ones: without this, you
-    // could archive "Envelope", create a brand-new "Envelope" (allowed, since
-    // the old one is inactive), then restore the archived one -- landing back
-    // at two active "Envelope" products. Blocking the create here closes that
-    // path at its source; restoring an archived item is guarded separately
-    // below for the case where the second product was made some other way.
-    const duplicateName = await client.query(
-      `SELECT sku, is_active FROM inventory_items WHERE lower(trim(name)) = lower(trim($1)) LIMIT 1`,
-      [name]
-    );
-    if (duplicateName.rows.length > 0) {
+    const dup = await client.query(
+      'SELECT sku, archived_at IS NULL AS is_active FROM products WHERE lower(trim(name)) = lower(trim($1)) LIMIT 1', [f.name]);
+    if (dup.rows.length) {
       await client.query('ROLLBACK');
-      const existing = duplicateName.rows[0];
+      const e = dup.rows[0];
       return res.status(409).json({
         success: false,
-        message: existing.is_active
-          ? `A product named "${name}" already exists (SKU ${existing.sku}). Use Edit or Add Stock instead of creating a new one.`
-          : `A product named "${name}" already exists but is archived (SKU ${existing.sku}). Restore it instead of creating a new one.`
+        message: e.is_active
+          ? `A product named "${f.name}" already exists (SKU ${e.sku}). Use Edit or Add Stock instead of creating a new one.`
+          : `A product named "${f.name}" already exists but is archived (SKU ${e.sku}). Restore it instead of creating a new one.`,
       });
     }
-
+    if (f.barcode) {
+      const b = await client.query('SELECT 1 FROM products WHERE barcode = $1 OR sku = $1', [f.barcode]);
+      if (b.rows.length) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ success: false, message: 'This barcode is already assigned to another product.' });
+      }
+    }
     await client.query(`SELECT pg_advisory_xact_lock(hashtext('inventory_sku_generation'))`);
-
-    // Generating the same next-sequence SKU every retry (since nothing was
-    // inserted yet to bump the MAX) would make a collision permanent, so this
-    // walks the sequence forward locally until it finds a candidate that's
-    // free on sku AND on barcode_value/qr_value — those unique indexes aren't
-    // scoped to is_active, so an older (even archived) row can still hold a
-    // string equal to a freshly generated SKU.
-    let generatedSku = await generateSku(category, client);
-    let effectiveBarcode = barcodeValue || generatedSku;
-    let attempts = 0;
-    while (attempts < 10) {
-      const collision = await client.query(
-        'SELECT 1 FROM inventory_items WHERE sku = $1 OR barcode_value = $2 OR qr_value = $2 LIMIT 1',
-        [generatedSku, effectiveBarcode]
-      );
-      if (collision.rows.length === 0) break;
-      attempts += 1;
-      const match = generatedSku.match(/^(.*-)(\d{6})$/);
-      if (!match) break;
-      const nextSeq = String(Number(match[2]) + attempts).padStart(6, '0');
-      generatedSku = `${match[1]}${nextSeq}`;
-      effectiveBarcode = barcodeValue || generatedSku;
+    let sku = await generateSku(f.category, client);
+    for (let i = 0; i < 10; i += 1) {
+      const taken = await client.query('SELECT 1 FROM products WHERE sku = $1 OR barcode = $1', [sku]);
+      if (!taken.rows.length) break;
+      const m = sku.match(/^(.*-)(\d{6})$/);
+      sku = `${m[1]}${String(Number(m[2]) + 1).padStart(6, '0')}`;
     }
-
-    const finalCollision = await client.query(
-      'SELECT 1 FROM inventory_items WHERE sku = $1 OR barcode_value = $2 OR qr_value = $2 LIMIT 1',
-      [generatedSku, effectiveBarcode]
-    );
-    if (finalCollision.rows.length > 0) {
-      await client.query('ROLLBACK');
-      return res.status(409).json({
-        success: false,
-        message: barcodeValue
-          ? 'This barcode is already assigned to another product.'
-          : 'Could not generate a unique SKU. Please try saving again.'
-      });
+    const catId = await categoryId(client, f.category);
+    const created = await client.query(`
+      INSERT INTO products (sku, barcode, name, description, category_id, supplier_id, uom, units_per_uom,
+                            cost_price, selling_price, reorder_level, is_expirable, expires_on)
+      VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, 'Piece'), $8, $9, $10, $11, $12, $13)
+      RETURNING id`,
+      [sku, f.barcode, f.name, f.description, catId, f.supplierId, f.uom,
+        f.unitsPerUom ? Math.max(1, Math.round(f.unitsPerUom)) : 1, f.costPrice, f.unitPrice || 0,
+        f.reorderLevel || 0, Boolean(f.expirable), f.expirable ? f.expiresOn : null]);
+    const id = created.rows[0].id;
+    if (f.quantity > 0) {
+      await moveStock(client, { productId: id, type: 'in', change: f.quantity, reason: 'Opening stock', staffId: actorId(req) });
     }
-
-    const result = await client.query(
-      `INSERT INTO inventory_items (
-        sku,
-        name,
-        description,
-        category,
-        quantity,
-        unit_price,
-        cost_price,
-        image_data,
-        supplier_id,
-        uom,
-        conversion_qty,
-        expirable,
-        expiration,
-        barcode_value,
-        qr_value,
-        reorder_level,
-        is_active,
-        created_at,
-        updated_at,
-        last_updated
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $16, $7, $8, $9, $10, $11, $12, $14, $15, $13, true, NOW(), NOW(), NOW())
-      RETURNING sku, name, description, category, quantity, unit_price, cost_price, supplier_id, uom, conversion_qty, expirable, expiration, barcode_value, qr_value, reorder_level, created_at, updated_at
-    `, [generatedSku, name, description, category, productQuantity, unitPrice, imageBuffer, supplierId, uomValue, conversionQty, expirableBool, expirationDate, reorderLevel, effectiveBarcode, generatedSku, costPrice]);
-
-    await logStockMovement(client, {
-      sku: generatedSku,
-      movement_type: 'PRODUCT_CREATED',
-      quantity: productQuantity,
-      previous_quantity: 0,
-      new_quantity: productQuantity,
-      reason: 'Product created',
-      performed_by: getActor(req)
-    });
-
+    await saveImage(client, id, req.file, f.image);
+    const product = (await getProduct(client, sku)).rows[0];
     await client.query('COMMIT');
-
-    broadcastInventoryCreated({
-      sku: generatedSku,
-      product: result.rows[0],
-      updatedBy: getActorInfo(req)
-    });
-
-    return res.status(201).json({
-      success: true,
-      message: 'Item created successfully',
-      product: result.rows[0]
-    });
+    logActivity(req, 'Product created', sku);
+    broadcastInventoryCreated({ sku, product, updatedBy: getActorInfo(req) });
+    return res.status(201).json({ success: true, message: 'Item created successfully', product });
   } catch (error) {
-    await client.query('ROLLBACK');
-    console.error('Error in inventory POST:', { sku, error: error.message, stack: error.stack });
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to process item'
-    });
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('Error in inventory POST:', error.message);
+    return res.status(500).json({ success: false, message: 'Failed to process item' });
   } finally {
     client.release();
   }
 });
 
-// PUT /api/inventory/:sku - Update inventory item
-router.put('/:sku', optionalVerifyToken, requireInventoryWrite, async (req, res) => {
+// PUT /api/inventory/:sku  (only the fields sent are changed)
+router.put('/:sku', optionalVerifyToken, requireInventoryWrite, upload.single('image'), async (req, res) => {
   const { sku } = req.params;
-  const { name, description, category, quantity, unit_price, cost_price, image_data, supplier_id, uom, conversion_qty, expirable, expiration, reorder_level } = req.body;
-  // '' means "clear the cost"; undefined means "leave it alone" (COALESCE).
-  const costPrice = cost_price === '' || cost_price === null || typeof cost_price === 'undefined' ? null : Number(cost_price);
-
-  // Convert expirable to boolean
-  const expirableBool = typeof expirable === 'undefined' ? null : toBoolean(expirable);
-
-  // Handle empty string conversion_qty - convert to null for database
-  const conversionQty = conversion_qty === '' || conversion_qty === null ? null : Number(conversion_qty);
-  // Sanitize optional fields
-  const supplierId = supplier_id === '' || supplier_id === null || typeof supplier_id === 'undefined' ? null : Number(supplier_id);
-  const uomValue = !uom || (typeof uom === 'string' && uom.trim() === '') ? null : uom;
-  const expirationDate = expiration === '' || typeof expiration === 'undefined' || expiration === null ? null : expiration;
-  const reorderLevel = typeof reorder_level === 'undefined' ? null : Math.max(0, Number(reorder_level || 0));
-
+  const f = readForm(req.body);
+  const client = await pool.connect();
   try {
-    await ensureInventorySchema();
-    // Check if item exists and is active
-    const existingItem = await pool.query('SELECT sku, quantity FROM inventory_items WHERE sku = $1 AND is_active = true', [sku]);
-    if (existingItem.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: 'Item not found'
-      });
-    }
-    const previousQuantity = Number(existingItem.rows[0].quantity || 0);
-
-    // Same duplicate-name guard as the POST isUpdate path -- this route isn't
-    // called by either client today, but leaving it unguarded would make it a
-    // silent way back into the same bug if something starts calling it later.
-    if (name) {
-      const duplicateName = await pool.query(
-        `SELECT sku FROM inventory_items WHERE sku != $1 AND lower(trim(name)) = lower(trim($2)) LIMIT 1`,
-        [sku, name]
-      );
-      if (duplicateName.rows.length > 0) {
-        return res.status(409).json({
-          success: false,
-          message: `A product named "${name}" already exists (SKU ${duplicateName.rows[0].sku}).`
-        });
-      }
-    }
-
-    // Handle image data if provided
-    let imageBuffer = null;
-    if (image_data) {
-      imageBuffer = Buffer.from(image_data.replace(/^data:image\/[a-z]+;base64,/, ''), 'base64');
-    }
-
-    // Check if expirable column exists before including it in the query
-    const columnCheck = await pool.query(`
-      SELECT column_name
-      FROM information_schema.columns
-      WHERE table_name = 'inventory_items'
-      AND column_name = 'expirable'
-    `);
-
-    const hasExpirableColumn = columnCheck.rows.length > 0;
-
-    let result;
-    if (hasExpirableColumn) {
-      result = await pool.query(`
-        UPDATE inventory_items
-        SET name = COALESCE($1, name),
-            description = COALESCE($2, description),
-            category = COALESCE($3, category),
-            quantity = COALESCE($4, quantity),
-            unit_price = COALESCE($5, unit_price),
-            cost_price = COALESCE($14, cost_price),
-            image_data = COALESCE($6, image_data),
-            supplier_id = COALESCE($7, supplier_id),
-            uom = COALESCE($8, uom),
-            conversion_qty = COALESCE($9, conversion_qty),
-            expirable = COALESCE($10, expirable),
-            expiration = COALESCE($11, expiration),
-            reorder_level = COALESCE($12, reorder_level),
-            last_updated = NOW(),
-            updated_at = NOW()
-        WHERE sku = $13
-        RETURNING sku, name, description, category, quantity, unit_price, cost_price, supplier_id, uom, conversion_qty, expirable, expiration, barcode_value, qr_value, reorder_level, created_at, updated_at
-      `, [name, description, category, quantity, unit_price, imageBuffer, supplierId, uomValue, conversionQty, expirableBool, expirationDate, reorderLevel, sku, costPrice]);
-    } else {
-      result = await pool.query(`
-        UPDATE inventory_items
-        SET name = COALESCE($1, name),
-            description = COALESCE($2, description),
-            category = COALESCE($3, category),
-            quantity = COALESCE($4, quantity),
-            unit_price = COALESCE($5, unit_price),
-            cost_price = COALESCE($12, cost_price),
-            image_data = COALESCE($6, image_data),
-            supplier_id = COALESCE($7, supplier_id),
-            uom = COALESCE($8, uom),
-            conversion_qty = COALESCE($9, conversion_qty),
-            reorder_level = COALESCE($10, reorder_level),
-            last_updated = NOW(),
-            updated_at = NOW()
-        WHERE sku = $11
-        RETURNING sku, name, description, category, quantity, unit_price, cost_price, supplier_id, uom, conversion_qty, barcode_value, qr_value, reorder_level, created_at, updated_at
-      `, [name, description, category, quantity, unit_price, imageBuffer, supplierId, uomValue, conversionQty, reorderLevel, sku, costPrice]);
-    }
-
-    const newQuantity = Number(result.rows[0].quantity || 0);
+    await client.query('BEGIN');
+    const out = await updateProduct(client, req, sku, f, { partial: true });
+    if (out.status !== 200) { await client.query('ROLLBACK'); return res.status(out.status).json(out.body); }
+    await client.query('COMMIT');
     broadcastInventoryUpdate({
-      action: newQuantity !== previousQuantity ? 'STOCK_ADJUSTED' : 'PRODUCT_UPDATED',
-      sku,
-      product: result.rows[0],
-      previousQuantity,
-      newQuantity,
-      adjustmentQuantity: newQuantity - previousQuantity,
-      adjustmentType: newQuantity === previousQuantity ? 'DETAILS' : (newQuantity > previousQuantity ? 'ADD' : 'REMOVE'),
-      updatedBy: getActorInfo(req)
+      action: out.current !== out.previous ? 'STOCK_ADJUSTED' : 'PRODUCT_UPDATED', sku, product: out.body.product,
+      previousQuantity: out.previous, newQuantity: out.current, adjustmentQuantity: out.current - out.previous,
+      adjustmentType: out.current === out.previous ? 'DETAILS' : (out.current > out.previous ? 'ADD' : 'REMOVE'),
+      updatedBy: getActorInfo(req),
     });
-
-    return res.json({
-      success: true,
-      message: 'Item updated successfully',
-      product: result.rows[0]
-    });
+    return res.json(out.body);
   } catch (error) {
-    console.error('Error updating inventory item:', { sku, error: error.message, stack: error.stack });
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to update item'
-    });
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('Error updating inventory item:', sku, error.message);
+    return res.status(500).json({ success: false, message: 'Failed to update item' });
+  } finally {
+    client.release();
   }
 });
 
-// DELETE /api/inventory/:sku - Delete inventory item
+// DELETE /api/inventory/:sku  -> archive
 router.delete('/:sku', optionalVerifyToken, requireInventoryWrite, async (req, res) => {
   const { sku } = req.params;
-  const client = await pool.connect();
-
   try {
-    await client.query('BEGIN');
-    const existingItem = await client.query('SELECT sku, name, is_active FROM inventory_items WHERE sku = $1', [sku]);
-    if (existingItem.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({
-        success: false,
-        message: 'Item not found'
-      });
-    }
-
-    const item = existingItem.rows[0];
-    if (!item.is_active) {
-      await client.query('COMMIT');
-      return res.json({
-        success: true,
-        alreadyArchived: true,
-        message: 'Item is already archived'
-      });
-    }
-
-    await client.query('UPDATE inventory_items SET is_active = false, last_updated = NOW() WHERE sku = $1', [sku]);
-    await client.query(`CREATE TABLE IF NOT EXISTS public.available_inventory (
-      category TEXT NOT NULL,
-      sku TEXT NOT NULL REFERENCES public.inventory_items(sku) ON DELETE CASCADE,
-      created_by UUID NULL,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      PRIMARY KEY (category, sku)
-    )`);
-    await client.query('DELETE FROM public.available_inventory WHERE sku = $1', [sku]);
-    await client.query('COMMIT');
-
-    broadcastInventoryArchived({ sku: item.sku, product: { sku: item.sku, name: item.name }, updatedBy: getActorInfo(req) });
-
-    return res.json({
-      success: true,
-      archived: true,
-      message: 'Item archived successfully',
-      product: {
-        sku: item.sku,
-        name: item.name
-      }
-    });
+    const { rows } = await pool.query('SELECT sku, name, archived_at FROM products WHERE sku = $1', [sku]);
+    if (!rows.length) return res.status(404).json({ success: false, message: 'Item not found' });
+    if (rows[0].archived_at) return res.json({ success: true, alreadyArchived: true, message: 'Item is already archived' });
+    await pool.query('UPDATE products SET archived_at = now() WHERE sku = $1', [sku]);
+    await pool.query('DELETE FROM shop_listings WHERE product_id = (SELECT id FROM products WHERE sku = $1)', [sku]);
+    logActivity(req, 'Product archived', sku);
+    broadcastInventoryArchived({ sku, product: { sku, name: rows[0].name }, updatedBy: getActorInfo(req) });
+    return res.json({ success: true, archived: true, message: 'Item archived successfully', product: { sku, name: rows[0].name } });
   } catch (error) {
-    await client.query('ROLLBACK');
-    console.error('Error deleting inventory item:', { sku, error: error.message, stack: error.stack });
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to archive item'
-    });
-  } finally {
-    client.release();
+    console.error('Error archiving inventory item:', sku, error.message);
+    return res.status(500).json({ success: false, message: 'Failed to archive item' });
   }
 });
 
-// PATCH /api/inventory/:sku/restore - Restore soft-deleted inventory item
+// PATCH /api/inventory/:sku/restore
 router.patch('/:sku/restore', optionalVerifyToken, requireInventoryWrite, async (req, res) => {
   const { sku } = req.params;
-
   try {
-    // Check if item exists (including inactive ones)
-    const existingItem = await pool.query('SELECT sku, name FROM inventory_items WHERE sku = $1', [sku]);
-    if (existingItem.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: 'Item not found'
-      });
-    }
-
-    // Restoring can create the same kind of duplicate a create would, if a
-    // different active product picked up this same name while this one was
-    // archived (which the create-time check now blocks going forward, but
-    // this covers rows that already exist from before that fix, or products
-    // renamed to match while this one sat archived).
+    const { rows } = await pool.query('SELECT id, name FROM products WHERE sku = $1', [sku]);
+    if (!rows.length) return res.status(404).json({ success: false, message: 'Item not found' });
     const conflict = await pool.query(
-      `SELECT sku FROM inventory_items WHERE sku != $1 AND is_active = true AND lower(trim(name)) = lower(trim($2)) LIMIT 1`,
-      [sku, existingItem.rows[0].name]
-    );
-    if (conflict.rows.length > 0) {
+      `SELECT sku FROM products WHERE id <> $1 AND archived_at IS NULL AND lower(trim(name)) = lower(trim($2)) LIMIT 1`,
+      [rows[0].id, rows[0].name]);
+    if (conflict.rows.length) {
       return res.status(409).json({
         success: false,
-        message: `Can't restore "${existingItem.rows[0].name}" -- an active product with the same name already exists (SKU ${conflict.rows[0].sku}). Rename one of them first.`
+        message: `Can't restore "${rows[0].name}" -- an active product with the same name already exists (SKU ${conflict.rows[0].sku}). Rename one of them first.`,
       });
     }
-
-    // Restore item (set is_active to true)
-    await pool.query('UPDATE inventory_items SET is_active = true, last_updated = NOW() WHERE sku = $1', [sku]);
-
-    broadcastInventoryRestored({
-      sku,
-      product: { sku, name: existingItem.rows[0].name },
-      updatedBy: getActorInfo(req)
-    });
-
-    return res.json({
-      success: true,
-      message: 'Item restored successfully'
-    });
+    await pool.query('UPDATE products SET archived_at = NULL WHERE id = $1', [rows[0].id]);
+    logActivity(req, 'Product restored', sku);
+    broadcastInventoryRestored({ sku, product: { sku, name: rows[0].name }, updatedBy: getActorInfo(req) });
+    return res.json({ success: true, message: 'Item restored successfully' });
   } catch (error) {
-    console.error('Error restoring inventory item:', { sku, error: error.message, stack: error.stack });
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to restore item'
-    });
+    console.error('Error restoring inventory item:', sku, error.message);
+    return res.status(500).json({ success: false, message: 'Failed to restore item' });
   }
 });
 
-// DELETE /api/inventory/:sku/permanent - Permanently remove an archived inventory item
+// DELETE /api/inventory/:sku/permanent  (archived products with no history only)
 router.delete('/:sku/permanent', optionalVerifyToken, requireInventoryWrite, async (req, res) => {
   const { sku } = req.params;
   const client = await pool.connect();
-
   try {
     await client.query('BEGIN');
-    const existingItem = await client.query('SELECT sku, name, is_active FROM inventory_items WHERE sku = $1', [sku]);
-    if (existingItem.rows.length === 0) {
+    const { rows } = await client.query('SELECT id, name, archived_at, image_public_id FROM products WHERE sku = $1', [sku]);
+    if (!rows.length) { await client.query('ROLLBACK'); return res.status(404).json({ success: false, message: 'Item not found' }); }
+    if (!rows[0].archived_at) {
       await client.query('ROLLBACK');
-      return res.status(404).json({
-        success: false,
-        message: 'Item not found'
-      });
+      return res.status(400).json({ success: false, message: 'Only archived items can be permanently deleted. Archive it first.' });
     }
-
-    const item = existingItem.rows[0];
-    if (item.is_active) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({
-        success: false,
-        message: 'Only archived items can be permanently deleted. Archive it first.'
-      });
-    }
-
-    await client.query('DELETE FROM inventory_items WHERE sku = $1', [sku]);
+    await client.query('DELETE FROM stock_movements WHERE product_id = $1 AND order_id IS NULL AND supplier_order_id IS NULL', [rows[0].id]);
+    await client.query('DELETE FROM cart_items WHERE product_id = $1', [rows[0].id]);
+    await client.query('DELETE FROM products WHERE id = $1', [rows[0].id]);
     await client.query('COMMIT');
-
-    broadcastInventoryArchived({ sku: item.sku, product: { sku: item.sku, name: item.name }, deleted: true, updatedBy: getActorInfo(req) });
-
-    return res.json({
-      success: true,
-      message: 'Item permanently deleted'
-    });
+    removeImage(rows[0].image_public_id);
+    broadcastInventoryArchived({ sku, product: { sku, name: rows[0].name }, deleted: true, updatedBy: getActorInfo(req) });
+    return res.json({ success: true, message: 'Item permanently deleted' });
   } catch (error) {
-    await client.query('ROLLBACK');
-    // Postgres 23503 = foreign_key_violation — the product has order history
-    // (order_products/order_history_products are ON DELETE RESTRICT, by design,
-    // so historical orders never lose their line items) and can't be hard-deleted.
+    await client.query('ROLLBACK').catch(() => {});
     if (error.code === '23503') {
-      return res.status(409).json({
-        success: false,
-        message: 'This product can\'t be permanently deleted because it has order history. Keep it archived instead.'
-      });
+      return res.status(409).json({ success: false, message: 'This product can\'t be permanently deleted because it has order history. Keep it archived instead.' });
     }
-    console.error('Error permanently deleting inventory item:', { sku, error: error.message, stack: error.stack });
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to permanently delete item'
-    });
+    console.error('Error deleting inventory item:', sku, error.message);
+    return res.status(500).json({ success: false, message: 'Failed to permanently delete item' });
   } finally {
     client.release();
   }

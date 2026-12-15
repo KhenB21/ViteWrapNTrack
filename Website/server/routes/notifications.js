@@ -54,14 +54,14 @@ router.put('/:id/read', verifyJwt, async (req, res) => {
   try {
     const { id } = req.params;
     const notification = await NotificationService.markAsRead(id, req.user.user_id);
-    
+
     if (!notification) {
       return res.status(404).json({
         success: false,
         message: 'Notification not found'
       });
     }
-    
+
     res.json({
       success: true,
       message: 'Notification marked as read'
@@ -79,7 +79,7 @@ router.put('/:id/read', verifyJwt, async (req, res) => {
 router.put('/mark-all-read', verifyJwt, async (req, res) => {
   try {
     const result = await NotificationService.markAllAsRead(req.user.user_id);
-    
+
     res.json({
       success: true,
       message: 'All notifications marked as read',
@@ -106,7 +106,7 @@ router.post('/test', verifyJwt, async (req, res) => {
     }
 
     const { title, message, type = 'test', priority = 'normal', category = 'test' } = req.body;
-    
+
     const notification = await NotificationService.createNotification({
       userId: req.user.user_id,
       title: title || '🧪 Test Notification',
@@ -116,7 +116,7 @@ router.post('/test', verifyJwt, async (req, res) => {
       category,
       metadata: { test: true }
     });
-    
+
     res.json({
       success: true,
       message: 'Test notification created',
@@ -195,7 +195,7 @@ router.post('/cleanup-duplicates', verifyJwt, async (req, res) => {
     }
 
     const deletedCount = await NotificationService.cleanupDuplicateNotifications();
-    
+
     res.json({
       success: true,
       message: `Cleaned up ${deletedCount} duplicate notifications`,
@@ -214,19 +214,19 @@ router.post('/cleanup-duplicates', verifyJwt, async (req, res) => {
 router.delete('/:id', verifyJwt, async (req, res) => {
   try {
     const { id } = req.params;
-    
+
     const result = await pool.query(`
-      DELETE FROM notifications 
-      WHERE id = $1 AND user_id = $2
+      DELETE FROM notifications
+      WHERE id = $1 AND staff_id = $2
     `, [id, req.user.user_id]);
-    
+
     if (result.rowCount === 0) {
       return res.status(404).json({
         success: false,
         message: 'Notification not found'
       });
     }
-    
+
     res.json({
       success: true,
       message: 'Notification deleted'
@@ -244,24 +244,24 @@ router.delete('/:id', verifyJwt, async (req, res) => {
 router.get('/settings', verifyJwt, async (req, res) => {
   try {
     const result = await pool.query(`
-      SELECT * FROM notification_settings 
-      WHERE user_id = $1
+      SELECT staff_id AS user_id, low_stock_alerts AS stock_alerts, expiration_alerts, fast_moving_alerts, order_alerts, sound_enabled, email_enabled AS email_notifications, updated_at FROM notification_settings
+      WHERE staff_id = $1
     `, [req.user.user_id]);
-    
+
     if (result.rows.length === 0) {
       // Create default settings if none exist
       const defaultSettings = await pool.query(`
-        INSERT INTO notification_settings (user_id)
-        VALUES ($1)
-        RETURNING *
+        INSERT INTO notification_settings (staff_id)
+        SELECT id FROM staff WHERE id = $1
+        RETURNING staff_id AS user_id, low_stock_alerts AS stock_alerts, expiration_alerts, fast_moving_alerts, order_alerts, sound_enabled, email_enabled AS email_notifications, updated_at
       `, [req.user.user_id]);
-      
+
       return res.json({
         success: true,
         settings: defaultSettings.rows[0]
       });
     }
-    
+
     res.json({
       success: true,
       settings: result.rows[0]
@@ -286,20 +286,21 @@ router.put('/settings', verifyJwt, async (req, res) => {
       sound_enabled,
       email_notifications
     } = req.body;
-    
+
     const result = await pool.query(`
-      INSERT INTO notification_settings (user_id, stock_alerts, expiration_alerts, fast_moving_alerts, order_alerts, sound_enabled, email_notifications)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
-      ON CONFLICT (user_id) 
-      DO UPDATE SET 
-        stock_alerts = EXCLUDED.stock_alerts,
+      INSERT INTO notification_settings (staff_id, low_stock_alerts, expiration_alerts, fast_moving_alerts, order_alerts, sound_enabled, email_enabled)
+      SELECT id, COALESCE($2, true), COALESCE($3, true), COALESCE($4, true), COALESCE($5, true), COALESCE($6, true), COALESCE($7, true)
+      FROM staff WHERE id = $1
+      ON CONFLICT (staff_id)
+      DO UPDATE SET
+        low_stock_alerts = EXCLUDED.low_stock_alerts,
         expiration_alerts = EXCLUDED.expiration_alerts,
         fast_moving_alerts = EXCLUDED.fast_moving_alerts,
         order_alerts = EXCLUDED.order_alerts,
         sound_enabled = EXCLUDED.sound_enabled,
-        email_notifications = EXCLUDED.email_notifications,
+        email_enabled = EXCLUDED.email_enabled,
         updated_at = NOW()
-      RETURNING *
+      RETURNING staff_id AS user_id, low_stock_alerts AS stock_alerts, expiration_alerts, fast_moving_alerts, order_alerts, sound_enabled, email_enabled AS email_notifications, updated_at
     `, [
       req.user.user_id,
       stock_alerts,
@@ -309,7 +310,7 @@ router.put('/settings', verifyJwt, async (req, res) => {
       sound_enabled,
       email_notifications
     ]);
-    
+
     res.json({
       success: true,
       message: 'Notification settings updated',

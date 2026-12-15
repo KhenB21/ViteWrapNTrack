@@ -1,6 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../config/db');
+const L = require('../db/legacy');
+const { insertTestData, clearTestData } = require('../services/testData');
 const requireTestDataAccess = require('../middleware/requireTestDataAccess');
 const { TARGET_PROFIT_MARGIN, paidSalesCtes, getPaidSalesTotals } = require('../services/salesMetrics');
 
@@ -28,8 +30,8 @@ router.get('/overview', async (req, res) => {
           o.customer_id,
           o.status,
           SUM(op.quantity) as total_quantity
-        FROM all_orders o
-        LEFT JOIN all_order_products op ON o.order_id = op.order_id
+        FROM ${L.allOrders} o
+        LEFT JOIN ${L.allOrderProducts} op ON o.order_id = op.order_id
         WHERE o.order_date::date BETWEEN $1 AND $2
         GROUP BY o.order_id, o.name, o.customer_id, o.status
       )
@@ -52,7 +54,7 @@ router.get('/overview', async (req, res) => {
       SELECT
         status,
         COUNT(*) as count
-      FROM all_orders
+      FROM ${L.allOrders} all_orders
       WHERE order_date::date BETWEEN $1 AND $2
       GROUP BY status
       ORDER BY count DESC
@@ -65,10 +67,10 @@ router.get('/overview', async (req, res) => {
     const paymentSummary = await pool.query(`
       SELECT
         COALESCE(SUM(GREATEST(o.total_cost - pay.amount_paid, 0)), 0) as outstanding_amount
-      FROM all_orders o
+      FROM ${L.allOrders} o
       LEFT JOIN LATERAL (
         SELECT COALESCE(SUM(i.amount_paid), 0) as amount_paid
-        FROM invoices i
+        FROM ${L.invoices} i
         WHERE i.order_id = o.order_id::text AND i.status = 'PAID'
       ) pay ON true
       WHERE o.order_date::date BETWEEN $1 AND $2
@@ -87,7 +89,7 @@ router.get('/overview', async (req, res) => {
 
     const previousOrders = await pool.query(`
       SELECT COUNT(*) as total_orders
-      FROM all_orders o
+      FROM ${L.allOrders} o
       WHERE o.order_date::date BETWEEN $1 AND $2
     `, [previousStart, previousEnd]);
 
@@ -189,8 +191,8 @@ router.get('/top-products', async (req, res) => {
           op.sku,
           op.quantity,
           COALESCE(op.unit_price, i.unit_price) AS unit_price
-        FROM all_order_products op
-        JOIN inventory_items i ON op.sku = i.sku
+        FROM ${L.allOrderProducts} op
+        JOIN ${L.inventoryItems} i ON op.sku = i.sku
         WHERE op.order_id::text IN (SELECT order_id FROM payments)
       ),
       order_values AS (
@@ -222,7 +224,7 @@ router.get('/top-products', async (req, res) => {
         i.unit_price as avg_price,
         ROUND(ps.gross_margin, 2) as gross_margin
       FROM product_sales ps
-      JOIN inventory_items i ON i.sku = ps.sku
+      JOIN ${L.inventoryItems} i ON i.sku = ps.sku
       WHERE COALESCE(ps.sales_value, 0) > 0
       ORDER BY sales_value DESC, units_sold DESC
       LIMIT $4
@@ -266,7 +268,7 @@ router.get('/customer-analysis', async (req, res) => {
           MAX(o.order_date) as last_order_date,
           MIN(o.order_date) as first_order_date
         FROM priced_payments p
-        JOIN all_orders o ON o.order_id::text = p.order_id
+        JOIN ${L.allOrders} o ON o.order_id::text = p.order_id
         GROUP BY o.name, o.email_address, o.telephone
       )
       SELECT
@@ -296,7 +298,7 @@ router.get('/customer-analysis', async (req, res) => {
         ROUND(COALESCE(SUM(p.amount), 0) / NULLIF(COUNT(DISTINCT p.order_id), 0), 2) as avg_order_value,
         ROUND(COALESCE(SUM(p.amount), 0), 2) as total_revenue
       FROM priced_payments p
-      JOIN all_orders o ON o.order_id::text = p.order_id
+      JOIN ${L.allOrders} o ON o.order_id::text = p.order_id
     `, [defaultStartDate, defaultEndDate, TARGET_PROFIT_MARGIN]);
 
     res.json({
@@ -347,7 +349,7 @@ router.get('/trends', async (req, res) => {
           ${bucket('o.order_date::timestamp')} as period,
           COUNT(*) as order_count,
           COUNT(DISTINCT COALESCE(o.customer_id::text, lower(trim(o.name)))) as unique_customers
-        FROM all_orders o
+        FROM ${L.allOrders} o
         WHERE o.order_date::date BETWEEN $1 AND $2
         GROUP BY 1
       `, [defaultStartDate, defaultEndDate]),
@@ -421,10 +423,10 @@ router.get('/recent', async (req, res) => {
           WHEN COALESCE(pay.amount_paid, 0) > 0 THEN 'Partially Paid'
           ELSE 'Unpaid'
         END as payment_status
-      FROM all_orders o
+      FROM ${L.allOrders} o
       LEFT JOIN LATERAL (
         SELECT COALESCE(SUM(i.amount_paid), 0) as amount_paid
-        FROM invoices i
+        FROM ${L.invoices} i
         WHERE i.order_id = o.order_id::text AND i.status <> 'CANCELLED'
       ) pay ON true
       ORDER BY o.order_date DESC
@@ -454,170 +456,34 @@ router.post('/test-data/insert', requireTestDataAccess(), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-
-    // The invoices table is normally created lazily by invoices.js's own
-    // router middleware, which never runs for this endpoint — so guard here
-    // too in case no /api/invoices/* request has hit this DB yet.
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS invoices (
-        id BIGSERIAL PRIMARY KEY,
-        invoice_number VARCHAR(40) UNIQUE NOT NULL,
-        order_id VARCHAR(50) NOT NULL,
-        invoice_type VARCHAR(30) NOT NULL CHECK (invoice_type IN ('DOWN_PAYMENT', 'REMAINING_BALANCE')),
-        status VARCHAR(20) NOT NULL DEFAULT 'UNPAID' CHECK (status IN ('DRAFT', 'ISSUED', 'UNPAID', 'PAID', 'CANCELLED')),
-        subtotal NUMERIC(12,2) NOT NULL DEFAULT 0,
-        total_order_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
-        amount_due NUMERIC(12,2) NOT NULL DEFAULT 0,
-        amount_paid NUMERIC(12,2) NOT NULL DEFAULT 0,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `);
-    // Columns the sales report reads (services/salesMetrics.js).
-    await client.query(`
-      ALTER TABLE invoices
-        ADD COLUMN IF NOT EXISTS down_payment_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ,
-        ADD COLUMN IF NOT EXISTS issued_at TIMESTAMPTZ,
-        ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ
-    `);
-
-    // Some deployed databases have an `orders` table whose order_id column
-    // was never given a primary key / unique constraint, which makes any
-    // `ON CONFLICT (order_id)` insert below fail with 42P10. Add it here if
-    // missing so this endpoint is resilient to that drift.
-    await client.query(`
-      DO $$
-      BEGIN
-        IF NOT EXISTS (
-          SELECT 1
-          FROM information_schema.table_constraints tc
-          JOIN information_schema.key_column_usage kcu
-            ON tc.constraint_name = kcu.constraint_name
-           AND tc.table_schema = kcu.table_schema
-          WHERE tc.table_schema = 'public'
-            AND tc.table_name = 'orders'
-            AND tc.constraint_type IN ('PRIMARY KEY', 'UNIQUE')
-            AND kcu.column_name = 'order_id'
-        ) THEN
-          ALTER TABLE orders ADD CONSTRAINT orders_order_id_unique UNIQUE (order_id);
-        END IF;
-      END $$;
-    `);
-
-    const daysAgo = (n) => new Date(Date.now() - n * 24 * 60 * 60 * 1000);
-
-    // cost_price is set so profit uses real costs; a couple sit below the 70% target.
-    const testProducts = [
-      { sku: 'TEST-GFT-001', name: 'Premium Gift Box', category: 'Gift Boxes', quantity: 120, unit_price: 350.00, cost_price: 105.00, reorder_level: 30 },
-      { sku: 'TEST-MUG-001', name: 'Personalized Mug', category: 'Personalized Gifts', quantity: 45, unit_price: 275.00, cost_price: 82.50, reorder_level: 15 },
-      { sku: 'TEST-FLR-001', name: 'Floral Gift Set', category: 'Gift Sets', quantity: 15, unit_price: 620.00, cost_price: 310.00, reorder_level: 10 },
-      { sku: 'TEST-WED-001', name: 'Wedding Invitation Set', category: 'Wedding', quantity: 72, unit_price: 45.00, cost_price: 13.50, reorder_level: 50 },
-      { sku: 'TEST-COR-001', name: 'Corporate Gift Bundle', category: 'Corporate', quantity: 22, unit_price: 950.00, cost_price: 380.00, reorder_level: 8 },
-      { sku: 'TEST-TOT-001', name: 'Custom Tote Bag', category: 'Personalized Gifts', quantity: 60, unit_price: 220.00, cost_price: 66.00, reorder_level: 15 }
-    ];
-    for (const p of testProducts) {
-      await client.query(`
-        INSERT INTO inventory_items (sku, name, description, quantity, unit_price, cost_price, category, reorder_level)
-        VALUES ($1, $2, 'Temporary test data — safe to delete', $3, $4, $5, $6, $7)
-        ON CONFLICT (sku) DO NOTHING
-      `, [p.sku, p.name, p.quantity, p.unit_price, p.cost_price, p.category, p.reorder_level]);
-    }
-
-    // Customers spread across "New" / "Regular" / "VIP" segments (by order
-    // count), so customer-analysis has more than one bucket to show.
-    const testOrders = [
-      { order_id: 'TEST-SALE-001', name: 'Test Customer Anna', status: 'Completed', total_cost: 950.00, days_ago: 2, sku: 'TEST-GFT-001', qty: 2 },
-      { order_id: 'TEST-SALE-002', name: 'Test Customer Anna', status: 'Completed', total_cost: 620.00, days_ago: 9, sku: 'TEST-FLR-001', qty: 1 },
-      { order_id: 'TEST-SALE-003', name: 'Test Customer Anna', status: 'Completed', total_cost: 275.00, days_ago: 20, sku: 'TEST-MUG-001', qty: 1 },
-      { order_id: 'TEST-SALE-004', name: 'Test Customer Ben', status: 'Completed', total_cost: 1900.00, days_ago: 4, sku: 'TEST-COR-001', qty: 2 },
-      { order_id: 'TEST-SALE-005', name: 'Test Customer Ben', status: 'Order Received', total_cost: 440.00, days_ago: 15, sku: 'TEST-TOT-001', qty: 2 },
-      { order_id: 'TEST-SALE-006', name: 'Test Customer Carla', status: 'Completed', total_cost: 350.00, days_ago: 1, sku: 'TEST-GFT-001', qty: 1 },
-      { order_id: 'TEST-SALE-007', name: 'Test Customer Diego', status: 'To Be Packed', total_cost: 180.00, days_ago: 0, sku: 'TEST-WED-001', qty: 4 },
-      { order_id: 'TEST-SALE-013', name: 'Test Customer Hana', status: 'Completed', total_cost: 350.00, days_ago: 0, sku: 'TEST-GFT-001', qty: 1 },
-      { order_id: 'TEST-SALE-008', name: 'Test Customer Diego', status: 'Order Placed', total_cost: 220.00, days_ago: 6, sku: 'TEST-TOT-001', qty: 1 },
-      { order_id: 'TEST-SALE-009', name: 'Test Customer Elena', status: 'Cancelled', total_cost: 620.00, days_ago: 30, sku: 'TEST-FLR-001', qty: 1 },
-      { order_id: 'TEST-SALE-010', name: 'Test Customer Elena', status: 'Completed', total_cost: 700.00, days_ago: 45, sku: 'TEST-GFT-001', qty: 2 },
-      { order_id: 'TEST-SALE-011', name: 'Test Customer Fabio', status: 'Completed', total_cost: 950.00, days_ago: 55, sku: 'TEST-COR-001', qty: 1 },
-      { order_id: 'TEST-SALE-012', name: 'Test Customer Gia', status: 'Order Shipped Out', total_cost: 275.00, days_ago: 3, sku: 'TEST-MUG-001', qty: 1 }
-    ];
-
-    for (const o of testOrders) {
-      const orderDate = daysAgo(o.days_ago);
-      await client.query(`
-        INSERT INTO orders (order_id, name, shipped_to, order_date, status, shipping_address, total_cost, payment_type, payment_method, telephone, cellphone, email_address)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, 'Cash', 'Cash', '123-456-0001', '123-456-0001', 'testsales@example.com')
-        ON CONFLICT (order_id) DO NOTHING
-      `, [o.order_id, o.name, o.name, orderDate, o.status, o.name, o.total_cost]);
-
-      const existing = await client.query(
-        `SELECT 1 FROM order_products WHERE order_id = $1 AND sku = $2`,
-        [o.order_id, o.sku]
-      );
-      if (existing.rows.length === 0) {
-        const product = testProducts.find(p => p.sku === o.sku);
-        await client.query(`
-          INSERT INTO order_products (order_id, sku, quantity, unit_price, cost_price)
-          VALUES ($1, $2, $3, $4, $5)
-        `, [o.order_id, o.sku, o.qty, product.unit_price, product.cost_price]);
-      }
-
-      // Revenue is counted by payment date, so give each paid invoice one.
-      if (o.status === 'Completed' || o.status === 'Order Received') {
-        await client.query(`
-          INSERT INTO invoices (invoice_number, order_id, invoice_type, status, subtotal, total_order_amount, amount_due, amount_paid, paid_at)
-          VALUES ($1, $2, 'DOWN_PAYMENT', 'PAID', $3, $3, 0, $3, $4)
-          ON CONFLICT (invoice_number) DO NOTHING
-        `, [`TEST-SALE-INV-${o.order_id}`, o.order_id, o.total_cost, orderDate]);
-      }
-    }
-
+    const data = await insertTestData(client, 'TEST-SALE', req.user?.user_id);
     await client.query('COMMIT');
-
-    res.json({
-      success: true,
-      message: 'Sales test data inserted successfully',
-      data: {
-        orders_inserted: testOrders.length,
-        products_used: testProducts.length
-      }
-    });
+    res.json({ success: true, message: 'Test data inserted successfully', data });
   } catch (error) {
-    await client.query('ROLLBACK');
-    console.error('Error inserting sales test data:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to insert sales test data',
-      error: error.message
-    });
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('Error inserting test data:', error);
+    res.status(500).json({ success: false, message: 'Failed to insert test data', error: error.message });
   } finally {
     client.release();
   }
 });
 
-// POST /api/sales-reports/test-data/clear - Remove TEST-SALE-% rows
 router.post('/test-data/clear', requireTestDataAccess(), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query(`DELETE FROM invoices WHERE order_id LIKE 'TEST-SALE-%'`);
-    await client.query(`DELETE FROM order_products WHERE order_id LIKE 'TEST-SALE-%'`);
-    await client.query(`DELETE FROM orders WHERE order_id LIKE 'TEST-SALE-%'`);
+    await clearTestData(client, 'TEST-');
     await client.query('COMMIT');
-    res.json({ success: true, message: 'Sales test data cleared successfully' });
+    res.json({ success: true, message: 'Test data cleared successfully' });
   } catch (error) {
-    await client.query('ROLLBACK');
-    console.error('Error clearing sales test data:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to clear sales test data',
-      error: error.message
-    });
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('Error clearing test data:', error);
+    res.status(500).json({ success: false, message: 'Failed to clear test data', error: error.message });
   } finally {
     client.release();
   }
 });
 
-// Helper function to calculate trend
 function calculateTrend(current, previous) {
   if (!previous || previous === 0) return 'stable';
   const change = ((current - previous) / previous) * 100;

@@ -12,6 +12,7 @@ import './Invoices.css';
 import { downloadPaymentProof, openInvoicePdf } from './invoicePdf';
 import PaymentModal from './PaymentModal';
 import EmailInvoiceModal from './EmailInvoiceModal';
+import { avatarSrc } from '../../../lib/images';
 
 const peso = (value) => `PHP ${Number(value || 0).toLocaleString('en-PH', {
   minimumFractionDigits: 2,
@@ -31,7 +32,7 @@ const typeLabel = (type) => (
 function getProfilePictureUrl() {
   const user = JSON.parse(localStorage.getItem('user'));
   if (!user) return '/placeholder-profile.png';
-  if (user.profile_picture_data) return `data:image/png;base64,${user.profile_picture_data}`;
+  if (avatarSrc(user)) return avatarSrc(user);
   if (user.profile_picture_path) {
     if (user.profile_picture_path.startsWith('http')) return user.profile_picture_path;
     return `${import.meta.env.VITE_API_URL || ''}${user.profile_picture_path}`;

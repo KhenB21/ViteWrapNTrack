@@ -111,6 +111,7 @@ export default function AddOrderModal({ isOpen, onClose, inventory, onCreated })
             unit_price: Number(item.unit_price) || 0,
             quantity: Number(item.quantity) || 1,
             image_data: invMatch?.image_data,
+            image_url: invMatch?.image_url,
             isPackageDefault: true,
             availableQty: Number(invMatch?.quantity) || 0
           };
@@ -207,6 +208,7 @@ export default function AddOrderModal({ isOpen, onClose, inventory, onCreated })
       unit_price: Number(item.unit_price) || 0,
       quantity: 1,
       image_data: item.image_data,
+      image_url: item.image_url,
       isPackageDefault: false,
       availableQty
     }]);

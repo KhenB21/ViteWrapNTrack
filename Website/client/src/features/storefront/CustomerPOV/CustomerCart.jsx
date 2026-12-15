@@ -7,6 +7,7 @@ import { useAuth } from '../../../context/AuthContext';
 import { useConfirm } from '../../../context/ConfirmContext';
 import TopbarCustomer from '../../../components/TopbarCustomer';
 import './CustomerCart.css';
+import { imageSrc } from '../../../lib/images';
 
 export default function CustomerCart() {
   const navigate = useNavigate();
@@ -171,7 +172,7 @@ export default function CustomerCart() {
                 <div key={item.sku} className="cart-item">
                   <div className="item-image">
                     <img 
-                      src={getImageUrl(item.image_data)} 
+                      src={imageSrc(item) || '/placeholder-product.png'} 
                       alt={item.product_name}
                       onError={(e) => {
                         e.target.src = '/placeholder-product.png';

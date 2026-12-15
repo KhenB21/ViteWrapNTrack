@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../config/db');
+const L = require('../db/legacy');
 const jwt = require('jsonwebtoken');
 // dotenv is loaded once at startup in index.js — no second call needed here.
 
@@ -69,8 +70,8 @@ router.get('/analytics', async (req, res) => {
           o.total_cost,
           o.status,
           SUM(op.quantity) as total_quantity
-        FROM all_orders o
-        LEFT JOIN all_order_products op ON o.order_id = op.order_id
+        FROM ${L.allOrders} o
+        LEFT JOIN ${L.allOrderProducts} op ON o.order_id = op.order_id
         WHERE DATE_PART('month', o.order_date) = $1 
         AND DATE_PART('year', o.order_date) = $2
         GROUP BY o.order_id, o.name, o.customer_id, o.total_cost, o.status
@@ -98,8 +99,8 @@ router.get('/analytics', async (req, res) => {
           op.sku,
           SUM(op.quantity) as units_sold,
           SUM(op.quantity * op.unit_price) as sales_value
-        FROM all_order_products op
-        JOIN all_orders o ON op.order_id = o.order_id
+        FROM ${L.allOrderProducts} op
+        JOIN ${L.allOrders} o ON op.order_id = o.order_id
         WHERE o.status IN ('Order Received', 'Completed')
         AND DATE_PART('month', o.order_date) = $1 
         AND DATE_PART('year', o.order_date) = $2
@@ -112,7 +113,7 @@ router.get('/analytics', async (req, res) => {
         i.unit_price,
         COALESCE(ms.units_sold, 0) as units_sold,
         COALESCE(ms.sales_value, 0) as sales_value
-      FROM inventory_items i
+      FROM ${L.inventoryItems} i
       LEFT JOIN monthly_sales ms ON i.sku = ms.sku
       WHERE COALESCE(ms.units_sold, 0) > 0
       ORDER BY units_sold DESC, sales_value DESC
@@ -124,7 +125,7 @@ router.get('/analytics', async (req, res) => {
       SELECT 
         o.status,
         COUNT(*) as count
-      FROM all_orders o
+      FROM ${L.allOrders} o
       WHERE DATE_PART('month', o.order_date) = $1 
       AND DATE_PART('year', o.order_date) = $2
       GROUP BY o.status
@@ -182,7 +183,7 @@ router.get('/analytics', async (req, res) => {
           o.name as archived_by_name,
           NULL as archived_by_profile_picture,
           o.order_date as archived_at
-        FROM all_orders o
+        FROM ${L.allOrders} o
         WHERE DATE_PART('month', o.order_date) = $1
         AND DATE_PART('year', o.order_date) = $2
         ORDER BY o.order_id, o.order_date DESC
@@ -223,7 +224,7 @@ router.get('/available-months', async (req, res) => {
         DATE_PART('year', order_date) as year,
         DATE_PART('month', order_date) as month,
         COUNT(*) as order_count
-      FROM all_orders
+      FROM ${L.allOrders} all_orders
       GROUP BY DATE_PART('year', order_date), DATE_PART('month', order_date)
       ORDER BY year DESC, month DESC
     `);

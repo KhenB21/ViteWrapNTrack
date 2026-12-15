@@ -15,6 +15,7 @@ import usePermissions from '../../../hooks/usePermissions';
 import { STOCK_REASONS, buildStockReason, validateStockReason } from '../../../constants/stockReasons';
 import { useTheme } from '../../../context/ThemeContext';
 import { useConfirm } from '../../../context/ConfirmContext';
+import { imageSrc } from '../../../lib/images';
 
 const UOMS_REQUIRING_CONVERSION = ['Dozen', 'Box', 'Bundle', 'Set', 'Kit'];
 
@@ -956,9 +957,9 @@ function Inventory() {
                       className={`${getReorderInfo(product).rowClass} ${rtFlashSku === product.sku ? 'rt-flash-row' : ''}`}
                     >
                       <td>
-                        {product.image_data ? (
+                        {imageSrc(product) ? (
                           <img 
-                            src={`data:image/jpeg;base64,${product.image_data}`} 
+                            src={imageSrc(product)} 
                             alt={product.name} 
                             className="product-img-thumb"
                             onError={(e) => {

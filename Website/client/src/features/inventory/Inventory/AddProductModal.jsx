@@ -4,6 +4,7 @@ import Select from 'react-select';
 import SupplierDropdown from '../../../components/SupplierDropdown';
 import AddSupplierModal from '../../../components/AddSupplierModal';
 import { STOCK_REASONS, buildStockReason, validateStockReason } from '../../../constants/stockReasons';
+import { imageSrc } from '../../../lib/images';
 
 const CATEGORIES = [
   'Packaging',
@@ -168,7 +169,7 @@ export default function AddProductModal({ onClose, onAdd, initialData = {}, isEd
   const [quantityToAdd, setQuantityToAdd] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [image, setImage] = useState(null);
-  const [preview, setPreview] = useState(initialData.image_data ? `data:image/jpeg;base64,${initialData.image_data}` : null);
+  const [preview, setPreview] = useState(imageSrc(initialData) ? imageSrc(initialData) : null);
   const [errors, setErrors] = useState({});
   const [categoryInput, setCategoryInput] = useState(initialData.category || '');
 
@@ -248,8 +249,8 @@ export default function AddProductModal({ onClose, onAdd, initialData = {}, isEd
         barcode: initialData.barcode_value && initialData.barcode_value !== initialData.sku ? initialData.barcode_value : '',
       });
       setCategoryInput(initialData.category || '');
-      if (initialData.image_data) {
-        setPreview(`data:image/jpeg;base64,${initialData.image_data}`);
+      if (imageSrc(initialData)) {
+        setPreview(imageSrc(initialData));
       }
       if (isEdit) {
         setSelectedExistingProduct(initialData); 
@@ -276,8 +277,8 @@ export default function AddProductModal({ onClose, onAdd, initialData = {}, isEd
         barcode: initialData.barcode_value && initialData.barcode_value !== initialData.sku ? initialData.barcode_value : '',
       });
       setCategoryInput(initialData.category || '');
-      if (initialData.image_data) {
-        setPreview(`data:image/jpeg;base64,${initialData.image_data}`);
+      if (imageSrc(initialData)) {
+        setPreview(imageSrc(initialData));
       }
     }
   }, [isEdit, isAddStockMode, initialData]);
@@ -448,8 +449,8 @@ export default function AddProductModal({ onClose, onAdd, initialData = {}, isEd
       expiration: product.expiration || '',
     });
     setCategoryInput(product.category || '');
-    if (product.image_data) {
-      setPreview(`data:image/jpeg;base64,${product.image_data}`);
+    if (imageSrc(product)) {
+      setPreview(imageSrc(product));
       setImage(null); 
     } else {
       setPreview(null);
@@ -464,8 +465,8 @@ export default function AddProductModal({ onClose, onAdd, initialData = {}, isEd
     setImage(file);
     if (file) {
       setPreview(URL.createObjectURL(file));
-    } else if (initialData.image_data) {
-      setPreview(`data:image/jpeg;base64,${initialData.image_data}`);
+    } else if (imageSrc(initialData)) {
+      setPreview(imageSrc(initialData));
     } else {
       setPreview(null);
     }
@@ -736,9 +737,9 @@ export default function AddProductModal({ onClose, onAdd, initialData = {}, isEd
                             className="suggestion-item"
                             onClick={() => handleProductNameSelect(product)}
                           >
-                            {product.image_data && (
+                            {imageSrc(product) && (
                               <img
-                                src={`data:image/jpeg;base64,${product.image_data}`}
+                                src={imageSrc(product)}
                                 alt={product.name}
                                 className="suggestion-item-image"
                               />

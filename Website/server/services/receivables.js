@@ -1,3 +1,4 @@
+const L = require('../db/legacy');
 /* ===========================================================================
    Accounts receivable — the one definition of "outstanding"
    ---------------------------------------------------------------------------
@@ -31,7 +32,7 @@ const outstandingAmountSql = (a = 'i') => `GREATEST(${a}.amount_due - ${a}.amoun
 const receivableInvoiceSql = (a = 'i') => `(
   ${a}.status NOT IN ('PAID', 'CANCELLED')
   AND EXISTS (
-    SELECT 1 FROM all_orders ar_o
+    SELECT 1 FROM ${L.allOrders} ar_o
     WHERE ar_o.order_id = ${a}.order_id AND ar_o.status NOT IN ('Cancelled', 'Completed')
   )
 )`;

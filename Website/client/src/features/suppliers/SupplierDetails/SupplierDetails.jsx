@@ -7,6 +7,7 @@ import api from '../../../lib/api';
 import "./SupplierDetails.css";
 import usePermissions from '../../../hooks/usePermissions';
 import { useConfirm } from '../../../context/ConfirmContext';
+import { imageSrc, avatarSrc } from '../../../lib/images';
 
 const tabs = ["Overview", "Order History", "Ongoing orders"];
 
@@ -19,8 +20,8 @@ function generateSupplierOrderId() {
 function getProfilePictureUrl() {
   const user = JSON.parse(localStorage.getItem('user'));
   if (!user) return "/placeholder-profile.png";
-  if (user.profile_picture_data) {
-    return `data:image/jpeg;base64,${user.profile_picture_data}`;
+  if (avatarSrc(user)) {
+    return avatarSrc(user);
   }
   return "/placeholder-profile.png";
 }
@@ -926,9 +927,9 @@ export default function SupplierDetails() {
             key={product.supplier_product_id} 
             className="product-card"
           >
-            {product.image_data && (
+            {imageSrc(product) && (
               <img 
-                src={`data:image/jpeg;base64,${product.image_data}`} 
+                src={imageSrc(product)} 
                 alt={product.name}
                 className="product-image"
               />
@@ -987,9 +988,9 @@ export default function SupplierDetails() {
                 ) : orderProducts.map((product, index) => (
                   <div key={index} className="product-item">
                     <div className="product-image-container">
-                      {product.image_data && (
+                      {imageSrc(product) && (
                         <img 
-                          src={`data:image/jpeg;base64,${product.image_data}`} 
+                          src={imageSrc(product)} 
                           alt={product.name}
                           className="w-12 h-12 object-cover rounded"
                         />
