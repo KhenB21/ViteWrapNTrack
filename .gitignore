@@ -11,7 +11,7 @@ coverage/
 Thumbs.db
 nul
 # Uploaded files are runtime data (they move to Cloudinary in step 2)
-Website/server/uploads/*
-!Website/server/uploads/.gitkeep
+website-version/server/uploads/*
+!website-version/server/uploads/.gitkeep
 # Expo
-Mobile/.expo/
+mobile-version/.expo/

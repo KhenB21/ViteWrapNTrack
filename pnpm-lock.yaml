@@ -8,7 +8,7 @@ importers:
 
   .: {}
 
-  Website/client:
+  website-version/client:
     dependencies:
       '@hookform/resolvers':
         specifier: ^3.3.4
@@ -90,7 +90,7 @@ importers:
         specifier: ^7.2.2
         version: 7.3.8
 
-  Website/server:
+  website-version/server:
     dependencies:
       '@anthropic-ai/sdk':
         specifier: ^1.14.0
