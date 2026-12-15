@@ -9,3 +9,12 @@ export function imageSrc(item, fallbackMime = 'image/jpeg') {
   if (item.image_data) return `data:${item.image_mime || fallbackMime};base64,${item.image_data}`;
   return null;
 }
+
+// Profile photo: the Cloudinary link (avatar_url / profile_picture_url) or an old base64 picture.
+export function avatarSrc(user) {
+  if (!user) return null;
+  const url = user.avatar_url || user.profile_picture_url;
+  if (url) return url.startsWith('/') ? `${api.defaults.baseURL || ''}${url}` : url;
+  const b64 = user.profile_picture_data || user.profile_picture_base64;
+  return b64 ? `data:image/jpeg;base64,${b64}` : null;
+}

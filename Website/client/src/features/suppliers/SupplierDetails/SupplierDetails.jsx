@@ -7,7 +7,7 @@ import api from '../../../lib/api';
 import "./SupplierDetails.css";
 import usePermissions from '../../../hooks/usePermissions';
 import { useConfirm } from '../../../context/ConfirmContext';
-import { imageSrc } from '../../../lib/images';
+import { imageSrc, avatarSrc } from '../../../lib/images';
 
 const tabs = ["Overview", "Order History", "Ongoing orders"];
 
@@ -20,8 +20,8 @@ function generateSupplierOrderId() {
 function getProfilePictureUrl() {
   const user = JSON.parse(localStorage.getItem('user'));
   if (!user) return "/placeholder-profile.png";
-  if (user.profile_picture_data) {
-    return `data:image/jpeg;base64,${user.profile_picture_data}`;
+  if (avatarSrc(user)) {
+    return avatarSrc(user);
   }
   return "/placeholder-profile.png";
 }

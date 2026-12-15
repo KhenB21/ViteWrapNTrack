@@ -5,6 +5,7 @@ import TopBar from '../../../components/TopBar';
 import { useAuth } from '../../../context/AuthContext';
 import PasswordStrengthMeter from '../../../components/PasswordStrengthMeter';
 import './UserDetails.css';
+import { avatarSrc } from '../../../lib/images';
 
 const ROLE_LABELS = {
   admin: 'Admin',
@@ -47,7 +48,7 @@ function ProfileHeader({ userData, previewUrl, uploading, onPencilClick, fileInp
         <div className="profile-avatar-wrap">
           {previewUrl || hasPicture ? (
             <img
-              src={previewUrl || `data:image/jpeg;base64,${userData.profile_picture_data}`}
+              src={previewUrl || avatarSrc(userData)}
               alt="Profile"
               className="profile-avatar-img"
             />
@@ -321,8 +322,8 @@ export default function UserDetails() {
   }, []);
 
   const getProfilePictureUrl = () => {
-    if (userData.profile_picture_data) {
-      return `data:image/jpeg;base64,${userData.profile_picture_data}`;
+    if (avatarSrc(userData)) {
+      return avatarSrc(userData);
     }
     return null;
   };

@@ -7,6 +7,7 @@ import './UserManagement.css';
 import { useNavigate } from 'react-router-dom';
 import usePermissions from '../../../hooks/usePermissions';
 import { useConfirm } from '../../../context/ConfirmContext';
+import { avatarSrc } from '../../../lib/images';
 
 const UserManagement = () => {
   const { checkPermission } = usePermissions();
@@ -210,7 +211,7 @@ const UserManagement = () => {
                       <tr key={user.user_id}>
                         <td>
                           <img
-                            src={user.profile_picture_data ? `data:image/jpeg;base64,${user.profile_picture_data}` : '/placeholder-profile.png'}
+                            src={avatarSrc(user) ? avatarSrc(user) : '/placeholder-profile.png'}
                             alt={user.name}
                             className="user-table-profile-pic"
                           />
@@ -246,7 +247,7 @@ const UserManagement = () => {
               </div>
               <div className="user-modal-body">
                 <img
-                  src={selectedUser.profile_picture_data ? `data:image/jpeg;base64,${selectedUser.profile_picture_data}` : '/placeholder-profile.png'}
+                  src={avatarSrc(selectedUser) ? avatarSrc(selectedUser) : '/placeholder-profile.png'}
                   alt="Profile"
                   className="user-profile-pic-large"
                   style={{ marginBottom: 12 }}

@@ -4,12 +4,13 @@ import TopBar from "../../../components/TopBar";
 import api from "../../../lib/api";
 import "./OrderHistory.css";
 import { useNavigate } from "react-router-dom";
+import { avatarSrc } from '../../../lib/images';
 
 function getProfilePictureUrl() {
   const user = JSON.parse(localStorage.getItem('user'));
   if (!user) return "/placeholder-profile.png";
-  if (user.profile_picture_data) {
-    return `data:image/png;base64,${user.profile_picture_data}`;
+  if (avatarSrc(user)) {
+    return avatarSrc(user);
   }
   if (user.profile_picture_path) {
     if (user.profile_picture_path.startsWith("http")) return user.profile_picture_path;

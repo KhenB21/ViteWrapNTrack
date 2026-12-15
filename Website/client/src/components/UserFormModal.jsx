@@ -3,6 +3,7 @@ import api from '../lib/api';
 import PasswordStrengthMeter, { scorePasswordStrength } from './PasswordStrengthMeter';
 import ConfirmDialog from './ConfirmDialog';
 import './UserFormModal.css';
+import { avatarSrc } from '../lib/images';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_REGEX = /^[\d\s()+-]{7,20}$/;
@@ -234,7 +235,7 @@ export default function UserFormModal({ mode, user, roles, onClose, onSaved }) {
   };
 
   const avatarSrc = profilePreview
-    || (isEdit && user?.profile_picture_data ? `data:image/jpeg;base64,${user.profile_picture_data}` : null);
+    || (isEdit && avatarSrc(user) ? avatarSrc(user) : null);
 
   return (
     <div className="modal-overlay" onClick={handleCloseAttempt}>

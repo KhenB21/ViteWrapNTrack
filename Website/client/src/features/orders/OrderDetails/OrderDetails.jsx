@@ -16,7 +16,7 @@ import OrderInvoiceSection from '../../invoices/Invoices/OrderInvoiceSection';
 import AddOrderModal from './AddOrderModal';
 import OrderBoard, { parseDeliveryDate } from './OrderBoard';
 import usePermissions from '../../../hooks/usePermissions';
-import { imageSrc } from '../../../lib/images';
+import { imageSrc, avatarSrc } from '../../../lib/images';
 
 // Add these styles at the top of the file
 const styles = {
@@ -207,8 +207,8 @@ console.log('OrderDetails.js loaded');
 function getProfilePictureUrl() {
   const user = JSON.parse(localStorage.getItem('user'));
   if (!user) return "/placeholder-profile.png";
-  if (user.profile_picture_data) {
-    return `data:image/png;base64,${user.profile_picture_data}`;
+  if (avatarSrc(user)) {
+    return avatarSrc(user);
   }
   if (user.profile_picture_path) {
     if (user.profile_picture_path.startsWith("http")) return user.profile_picture_path;

@@ -6,6 +6,7 @@ import api from '../lib/api'; // Unified axios instance
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 import { useMobileNav } from "../context/MobileNavContext";
+import { avatarSrc } from '../lib/images';
 
 export default function TopBar({ searchPlaceholder = "Search", avatarUrl, lowStockProducts, searchValue = "", onSearchChange = () => {}, showSearch = true }) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -67,8 +68,8 @@ export default function TopBar({ searchPlaceholder = "Search", avatarUrl, lowSto
     if (!user) return null;
     
     // If we have base64 data, use that
-    if (user.profile_picture_data) {
-      return `data:image/jpeg;base64,${user.profile_picture_data}`;
+    if (avatarSrc(user)) {
+      return avatarSrc(user);
     }
     
     return null;

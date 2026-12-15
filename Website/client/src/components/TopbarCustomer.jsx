@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { useAuthModal } from '../context/AuthModalContext';
 import { useCart } from '../context/CartContext';
 import GeminiChatbotWidget from './GeminiChatbotWidget';
+import { avatarSrc } from '../lib/images';
 
 const navLinks = [
   { label: 'HOME', path: '/customer-home' },
@@ -36,11 +37,11 @@ export default function TopbarCustomer() {
   const getProfilePictureUrl = () => {
     if (!user) return placeholderUrl;
     
-    if (user.profile_picture_base64) {
-      return `data:image/jpeg;base64,${user.profile_picture_base64}`;
+    if (avatarSrc(user)) {
+      return avatarSrc(user);
     }
-    if (user.profile_picture_data) {
-      return `data:image/jpeg;base64,${user.profile_picture_data}`;
+    if (avatarSrc(user)) {
+      return avatarSrc(user);
     }
     
     if (user.profile_picture_path) {
@@ -172,7 +173,7 @@ export default function TopbarCustomer() {
               ref={dropdownRef}
               onClick={handleProfileClick}
             >
-              {user && (user.profile_picture_base64 || user.profile_picture_data || user.profile_picture_path) ? (
+              {user && (avatarSrc(user) || user.profile_picture_path) ? (
                 <img
                   src={getProfilePictureUrl()}
                   alt="Profile"

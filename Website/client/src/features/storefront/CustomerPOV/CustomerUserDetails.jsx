@@ -4,6 +4,7 @@ import './CustomerUserDetails.css';
 import TopbarCustomer from '../../../components/TopbarCustomer';
 import api from '../../../lib/api';
 import { useAuth } from '../../../context/AuthContext';
+import { avatarSrc } from '../../../lib/images';
 
 const ORDER_STATUS_CLASS = {
   'Pending': 'pf-status-pending',
@@ -179,11 +180,11 @@ export default function CustomerUserDetails() {
 
   const getProfilePictureUrl = () => {
     if (previewUrl) return previewUrl;
-    if (userData.profile_picture_base64) {
-      return `data:image/jpeg;base64,${userData.profile_picture_base64}`;
+    if (avatarSrc(userData)) {
+      return avatarSrc(userData);
     }
-    if (userData.profile_picture_data) {
-      return `data:image/jpeg;base64,${userData.profile_picture_data}`;
+    if (avatarSrc(userData)) {
+      return avatarSrc(userData);
     }
     return '';
   };
