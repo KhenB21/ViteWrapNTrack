@@ -24,15 +24,6 @@ const { getOrderPaymentState } = require('./orderPayments');
 
 const toMoney = (value) => Math.round((Number(value) || 0) * 100) / 100;
 
-// Same "what counts as paid" expression as orderPayments / salesMetrics.
-const PAID_AMOUNT_SQL = `
-  CASE
-    WHEN amount_paid > 0 THEN amount_paid
-    WHEN invoice_type = 'DOWN_PAYMENT' THEN down_payment_amount
-    WHEN invoice_type = 'REMAINING_BALANCE' THEN GREATEST(total_order_amount - down_payment_amount, 0)
-    ELSE 0
-  END`;
-
 const isCancelStatus = (status) => normalizeOrderStatus(status) === 'cancelled';
 
 /* Returns null when the move is allowed, or a reason string to reject it with.
@@ -55,41 +46,23 @@ async function checkCancellationGate(orderId, fromStatus, toStatus, client) {
 /* Voids every unpaid invoice of the order (clearing its AR) and records the
    down payment that is being kept. Must run inside the caller's transaction,
    BEFORE the order is archived out of `orders`. */
-async function settleInvoicesOnCancel(orderId, client, userId = null) {
+async function settleInvoicesOnCancel(orderRef, client, userId = null) {
+  const { rows: found } = await client.query(
+    'SELECT id FROM orders WHERE order_number = $1 OR ($2::bigint IS NOT NULL AND id = $2::bigint) LIMIT 1',
+    [String(orderRef), /^\d+$/.test(String(orderRef)) ? String(orderRef) : null]);
+  if (!found.length) return { retainedDeposit: 0 };
+  const orderId = found[0].id;
+
+  // Unpaid invoices are voided. Paid ones stay PAID: that money is kept, not refunded.
   await client.query(`
-    UPDATE invoices
-    SET status = 'CANCELLED',
-        amount_due = 0,
-        remaining_balance_amount = 0,
-        cancelled_at = NOW(),
-        payment_notes = CONCAT_WS(E'\\n', NULLIF(payment_notes, ''), 'Voided: order was cancelled.'),
-        updated_by = COALESCE($2, updated_by),
-        updated_at = NOW()
-    WHERE order_id = $1
-      AND status NOT IN ('PAID', 'CANCELLED')
-  `, [orderId, userId]);
+    UPDATE invoices SET status = 'CANCELLED', cancelled_at = now(), updated_at = now()
+    WHERE order_id = $1 AND status NOT IN ('PAID', 'CANCELLED')`, [orderId]);
 
-  // Paid invoices stay PAID — that money is retained, not refunded. Their
-  // amount_due is zeroed so nothing on a cancelled order reads as receivable.
-  const paidResult = await client.query(`
-    UPDATE invoices
-    SET amount_due = 0,
-        remaining_balance_amount = 0,
-        updated_at = NOW()
-    WHERE order_id = $1 AND status = 'PAID'
-    RETURNING ${PAID_AMOUNT_SQL} AS paid
-  `, [orderId]);
-  const retainedDeposit = toMoney(paidResult.rows.reduce((sum, r) => sum + Number(r.paid || 0), 0));
-
-  await client.query(`
-    UPDATE orders
-    SET remaining_balance = 0,
-        total_verified_payments = $2,
-        payment_status = $3
-    WHERE order_id = $1
-  `, [orderId, retainedDeposit, retainedDeposit > 0 ? 'Deposit Retained' : 'Cancelled']);
-
-  return { retainedDeposit };
+  const paid = await client.query(`
+    SELECT COALESCE(SUM(p.amount), 0) AS paid
+    FROM payments p JOIN invoices i ON i.id = p.invoice_id
+    WHERE i.order_id = $1 AND i.status = 'PAID'`, [orderId]);
+  return { retainedDeposit: toMoney(paid.rows[0].paid), userId };
 }
 
 module.exports = {

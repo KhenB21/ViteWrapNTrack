@@ -33,6 +33,7 @@ const DEDUCTED_STATUSES = [
   'completed',
 ];
 
+
 // Lowercase, strip spaces and hyphens: "To Be Packed" -> "tobepacked".
 // Matches the normaliser used client-side in OrderDetails.js.
 const normalizeOrderStatus = (status) =>
@@ -55,64 +56,55 @@ const CANCELLABLE_STATUSES = [
 
 const isCancellable = (status) => CANCELLABLE_STATUSES.includes(normalizeOrderStatus(status));
 
-/* Fetch the order's product lines. Caller supplies the transaction client. */
-async function getOrderLines(client, orderId) {
+const { moveStock } = require('./stock');
+
+// The order's numeric id, from either its number ("#CO...") or its id.
+async function orderDbId(client, orderRef) {
   const { rows } = await client.query(
-    'SELECT sku, quantity FROM order_products WHERE order_id = $1',
-    [orderId]
-  );
-  return rows;
+    'SELECT id FROM orders WHERE order_number = $1 OR ($2::bigint IS NOT NULL AND id = $2::bigint) LIMIT 1',
+    [String(orderRef), /^\d+$/.test(String(orderRef)) ? String(orderRef) : null]);
+  return rows[0]?.id || null;
 }
 
-/* Take the order's products off the shelf.
-   Throws on insufficient stock so the caller's transaction rolls back — a
-   partial deduction would leave inventory in a state nothing can reconcile. */
-async function deductOrderStock(client, orderId, lines = null) {
-  const rows = lines || await getOrderLines(client, orderId);
+/* Fetch the order's product lines. Caller supplies the transaction client. */
+async function getOrderLines(client, orderRef) {
+  const id = await orderDbId(client, orderRef);
+  if (!id) return [];
+  const { rows } = await client.query(
+    `SELECT oi.product_id, p.sku, oi.quantity FROM order_items oi JOIN products p ON p.id = oi.product_id
+     WHERE oi.order_id = $1`, [id]);
+  return rows.map((r) => ({ ...r, order_db_id: id }));
+}
 
+/* Take the order's products off the shelf (stock_movements type 'order').
+   Throws on insufficient stock so the caller's transaction rolls back. */
+async function deductOrderStock(client, orderRef, lines = null, staffId = null) {
+  const id = await orderDbId(client, orderRef);
+  const rows = lines || await getOrderLines(client, orderRef);
   for (const line of rows) {
     const qty = Number(line.quantity);
     if (!Number.isFinite(qty) || qty <= 0) continue;
-
-    const result = await client.query(
-      'UPDATE inventory_items SET quantity = quantity - $1, last_updated = NOW() WHERE sku = $2 RETURNING quantity',
-      [qty, line.sku]
-    );
-
-    if (result.rowCount === 0) {
-      const err = new Error(`SKU ${line.sku} not found while deducting stock`);
+    try {
+      await moveStock(client, { productId: line.product_id, type: 'order', change: -qty, reason: 'Order packed', orderId: id, staffId });
+    } catch (e) {
+      const err = new Error(e.code === 'INSUFFICIENT_STOCK' ? `Insufficient stock for SKU ${line.sku}` : `SKU ${line.sku} not found while deducting stock`);
       err.statusCode = 400;
-      throw err;
-    }
-    if (Number(result.rows[0].quantity) < 0) {
-      const err = new Error(`Insufficient stock for SKU ${line.sku}`);
-      err.statusCode = 400;
+      err.status = 400;
       throw err;
     }
   }
-
   return rows;
 }
 
-/* Put the order's products back on the shelf. */
-async function restoreOrderStock(client, orderId, lines = null) {
-  const rows = lines || await getOrderLines(client, orderId);
-
+/* Put the order's products back on the shelf (stock_movements type 'return'). */
+async function restoreOrderStock(client, orderRef, lines = null, staffId = null) {
+  const id = await orderDbId(client, orderRef);
+  const rows = lines || await getOrderLines(client, orderRef);
   for (const line of rows) {
     const qty = Number(line.quantity);
     if (!Number.isFinite(qty) || qty <= 0) continue;
-
-    const result = await client.query(
-      'UPDATE inventory_items SET quantity = quantity + $1, last_updated = NOW() WHERE sku = $2',
-      [qty, line.sku]
-    );
-    if (result.rowCount === 0) {
-      // A product deleted from inventory after the order was placed. Not worth
-      // failing a cancellation over, but it must not pass silently.
-      console.warn(`[orderStock] Cannot restore SKU ${line.sku} for order ${orderId}: no inventory row.`);
-    }
+    await moveStock(client, { productId: line.product_id, type: 'return', change: qty, reason: 'Order stock returned', orderId: id, staffId });
   }
-
   return rows;
 }
 
@@ -123,18 +115,18 @@ async function restoreOrderStock(client, orderId, lines = null) {
    boundary, and a transition within one side of it (To Be Packed -> Ready for
    Delivery, or Pending -> Order Paid) moves nothing. That also makes repeated
    calls for the same effective transition harmless. */
-async function applyStatusStockChange(client, orderId, fromStatus, toStatus) {
+async function applyStatusStockChange(client, orderId, fromStatus, toStatus, staffId = null) {
   const was = hasStockDeducted(fromStatus);
   const now = hasStockDeducted(toStatus);
 
   if (was === now) return { action: 'none' };
 
   if (!was && now) {
-    const lines = await deductOrderStock(client, orderId);
+    const lines = await deductOrderStock(client, orderId, null, staffId);
     return { action: 'deducted', lines };
   }
 
-  const lines = await restoreOrderStock(client, orderId);
+  const lines = await restoreOrderStock(client, orderId, null, staffId);
   return { action: 'restored', lines };
 }
 
@@ -144,6 +136,7 @@ module.exports = {
   normalizeOrderStatus,
   hasStockDeducted,
   isCancellable,
+  orderDbId,
   getOrderLines,
   deductOrderStock,
   restoreOrderStock,
