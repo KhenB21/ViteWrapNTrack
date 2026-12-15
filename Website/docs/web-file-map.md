@@ -1,6 +1,6 @@
 # Where each website file moved
 
-Old path (`Website/client/src/...`) → new path (`apps/web/src/...`). Contents are unchanged except import paths, env vars and `.js` → `.jsx` for files that contain JSX.
+Left: old path in `Wrap-N-Track/Website/client/src/`. Right: new path in `ViteWrapNTrack/Website/client/src/`. Contents are unchanged except import paths, env vars and `.js` → `.jsx` for files that contain JSX.
 
 ```
 App.css -> app/App.css
