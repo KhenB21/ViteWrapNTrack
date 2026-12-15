@@ -1,0 +1,76 @@
+# Render Blueprint for Wrap N' Track (free plan, $0).
+# On render.com: New > Blueprint > pick this repo > Apply.
+# Then fill in the values marked "sync: false" in each service's Environment tab.
+#
+# Free plan notes:
+# - The API sleeps after ~15 min without visits; the first visit then takes ~1 min.
+# - Files saved on the API's disk are lost on restart (photos move to Cloudinary in step 2).
+# - The database is Supabase (free), not a Render database.
+services:
+  # Node + Express API
+  - type: web
+    name: wrapntrack-api
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: corepack enable && pnpm install --frozen-lockfile --filter @wnt/api...
+    startCommand: pnpm --filter @wnt/api start
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      # Supabase > Project Settings > Database > Connection pooling (Session mode)
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "5432"
+      - key: DB_NAME
+        value: postgres
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_SSL
+        value: "true"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      # Comma-separated website addresses allowed to call the API
+      - key: CORS_ORIGIN
+        value: https://wrapntrack-web.onrender.com
+      - key: CLOUDINARY_URL
+        sync: false
+
+  # Vite website (static, free)
+  - type: web
+    name: wrapntrack-web
+    runtime: static
+    buildCommand: corepack enable && pnpm install --frozen-lockfile --filter @wnt/web... && pnpm build
+    staticPublishPath: Website/client/dist
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Address of wrapntrack-api, e.g. https://wrapntrack-api.onrender.com
+      - key: VITE_API_URL
+        sync: false
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+      - path: /index.html
+        name: Cache-Control
+        value: no-cache

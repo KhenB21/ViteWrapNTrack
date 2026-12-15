@@ -1,0 +1,41 @@
+{
+  "name": "@wnt/api",
+  "version": "1.0.0",
+  "description": "Backend server for Wrap-N-Track application",
+  "main": "index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "dev": "nodemon index.js",
+    "migrate": "node scripts/migrate.js migrate",
+    "migrate:rollback": "node scripts/migrate.js rollback",
+    "test:api": "node scripts/test_all.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "axios": "^1.18.1",
+    "bcrypt": "5.0.1",
+    "bcryptjs": "^3.0.2",
+    "compression": "^1.8.1",
+    "cors": "^2.8.6",
+    "dotenv": "^16.6.1",
+    "express": "^4.22.2",
+    "helmet": "^7.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.2",
+    "nodemailer": "^7.0.5",
+    "pdfkit": "^0.19.1",
+    "pg": "^8.11.3",
+    "pg-hstore": "^2.3.4",
+    "resend": "^6.20.0",
+    "ws": "^8.18.2"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.2"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC"
+}

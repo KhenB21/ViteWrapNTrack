@@ -1,0 +1,259 @@
+/* Add to your CSS file, e.g., SupplierForm.css */
+.topbar {
+  width: 100%;
+  background: var(--surface, #fff);
+  border-bottom: 1px solid var(--border, #e0e0e0);
+  display: flex;
+  align-items: center;
+  padding: 16px 24px;
+  min-height: 56px;
+  box-sizing: border-box;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+.topbar-search {
+  width: 300px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  border: 1px solid var(--input-border, #ddd);
+  background: var(--input-background, #fff);
+  color: var(--input-text, #111);
+  font-size: 16px;
+  margin-right: auto;
+}
+.topbar-search::placeholder {
+  color: var(--input-placeholder, #9ca3af);
+}
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.icon-btn {
+  background: none;
+  border: none;
+  font-size: 20px;
+  color: var(--text, inherit);
+  cursor: pointer;
+}
+.topbar-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  margin-left: 12px;
+}
+
+.supplier-form-layout {
+  display: flex;
+  min-height: 100vh;
+}
+
+.supplier-form-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.supplier-form-content {
+  padding: 24px;
+  background-color: var(--app-bg, #f5f5f5);
+  flex: 1;
+}
+
+.selected-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+.delete-btn {
+  color: var(--text-muted, #666);
+  background: var(--surface, white);
+  border: 1px solid var(--border, #ddd);
+  padding: 8px 16px;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+}
+.selected-count {
+  color: var(--text-muted, #666);
+}
+.clear-selection-btn {
+  background: none;
+  border: none;
+  font-size: 18px;
+  color: var(--text, inherit);
+  cursor: pointer;
+}
+
+.supplier-form-toolbar {
+  margin-bottom: 16px;
+}
+.supplier-count {
+  margin-bottom: 16px;
+}
+.supplier-form-filters {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+.supplier-form-filters select,
+.supplier-form-filters input[type="text"] {
+  padding: 8px 24px 8px 12px;
+  border-radius: 4px;
+  border: 1px solid var(--input-border, #ddd);
+  background: var(--input-background, white);
+  color: var(--input-text, #111);
+  min-width: 120px;
+}
+.supplier-form-filters input[type="text"]::placeholder {
+  color: var(--input-placeholder, #9ca3af);
+}
+.supplier-form-filters input[type="text"] {
+  min-width: 160px;
+  padding: 8px;
+}
+.spacer {
+  flex: 1;
+}
+.add-product-btn {
+  background: var(--brand, #5c6bc0);
+  color: #fff;
+  padding: 8px 16px;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+}
+
+.supplier-table-wrapper {
+  background: var(--surface, #fff);
+  border-radius: 8px;
+  overflow: auto;
+}
+.supplier-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--text);
+}
+.supplier-table th,
+.supplier-table td {
+  padding: 8px;
+  border: 1px solid var(--border, #eee);
+}
+.supplier-table th {
+  background: var(--surface-muted, #f5f5f5);
+}
+.selected-row {
+  background: var(--brand-soft, #e3e6f7);
+}
+
+/* Dialog styles */
+.add-supplier-dialog-backdrop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  background: var(--overlay, rgba(0, 0, 0, 0.3));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+.add-supplier-dialog {
+  background: var(--surface, #fff);
+  color: var(--text);
+  border-radius: 8px;
+  width: 90%;
+  max-width: 700px;
+  padding: 24px;
+  box-shadow: var(--shadow-md, 0 2px 16px #0002);
+}
+.add-supplier-dialog-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--border, #ddd);
+  margin-bottom: 16px;
+}
+.close-btn {
+  background: none;
+  border: none;
+  font-size: 24px;
+  color: var(--text, inherit);
+  cursor: pointer;
+}
+.photo-upload-section {
+  margin-bottom: 16px;
+}
+.photo-upload-btn {
+  border: 1px solid var(--border, #ccc);
+  background: var(--surface-muted, #fafafa);
+  color: var(--text);
+  padding: 8px 16px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.photo-selected {
+  margin-top: 8px;
+  font-size: 14px;
+  color: var(--text-soft);
+}
+.error-text {
+  color: var(--danger, red);
+  font-size: 12px;
+}
+.supplier-form-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.form-field {
+  flex: 1 1 45%;
+  display: flex;
+  flex-direction: column;
+}
+.form-field label {
+  margin-bottom: 4px;
+  color: var(--text-soft);
+}
+.form-field input,
+.form-field textarea {
+  width: 100%;
+  padding: 8px;
+  border-radius: 4px;
+  border: 1px solid var(--input-border, #ccc);
+  background: var(--input-background, #fff);
+  color: var(--input-text, #111);
+}
+.form-field input::placeholder,
+.form-field textarea::placeholder {
+  color: var(--input-placeholder, #9ca3af);
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 16px;
+  margin-top: 24px;
+}
+.cancel-btn {
+  padding: 8px 24px;
+  border: 1px solid var(--border, #ddd);
+  background: var(--surface, #fff);
+  color: var(--text-muted, #666);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.add-btn {
+  padding: 8px 24px;
+  background: var(--brand, #5c6bc0);
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}

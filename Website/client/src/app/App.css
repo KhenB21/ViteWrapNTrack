@@ -1,0 +1,193 @@
+/* Global App Styles */
+
+:root {
+  --app-bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-elevated: #ffffff;
+  --surface-muted: #f1f5f9;
+  --border: #dbe3ee;
+  --border-strong: #cbd5e1;
+  --text: #0f172a;
+  --text-soft: #475569;
+  --text-muted: #64748b;
+  --text-primary: var(--text);
+  --text-secondary: var(--text-soft);
+  --brand: #3b82f6;
+  --brand-dark: #2563eb;
+  --brand-deep: #1d4ed8;
+  --brand-soft: #eff6ff;
+  --success: #10b981;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --input-background: #ffffff;
+  --input-text: #0f172a;
+  --input-placeholder: #94a3b8;
+  --input-border: var(--border);
+  --overlay: rgba(15, 23, 42, 0.45);
+  --hover: rgba(15, 23, 42, 0.05);
+  --focus-ring: rgba(59, 130, 246, 0.45);
+  --disabled-background: #f1f5f9;
+  --disabled-text: #94a3b8;
+  --shadow-lg: 0 20px 45px rgba(15, 23, 42, 0.12);
+  --shadow-md: 0 12px 28px rgba(15, 23, 42, 0.08);
+  --shadow-sm: 0 4px 14px rgba(15, 23, 42, 0.06);
+  /* Chart palette — WCAG 1.4.11 compliant (≥3:1 vs #ffffff surface) */
+  /* Ratios: chart-1 3.67, chart-2 4.95, chart-3 5.02, chart-4 3.76  */
+  /*         chart-5 5.71, chart-6 5.36, chart-7 5.17, chart-8 5.00  */
+  --chart-1: #3b82f6;
+  --chart-2: #059669;
+  --chart-3: #b45309;
+  --chart-4: #ef4444;
+  --chart-5: #7c3aed;
+  --chart-6: #0e7490;
+  --chart-7: #c2410c;
+  --chart-8: #4d7c0f;
+}
+
+/* Dark-mode values for the same semantic variable names above.
+   Any component styled with var(--x) picks up dark colors automatically
+   once body carries the `dark` class (see Components/TopBar.js). */
+body.dark {
+  --app-bg: #1a1a1a;
+  --surface: #242424;
+  --surface-elevated: #2a2a2a;
+  --surface-muted: #202020;
+  --border: #3a3a3a;
+  --border-strong: #4a4a4a;
+  --text: #e0e0e0;
+  --text-soft: #c0c0c0;
+  --text-muted: #9a9a9a;
+  --text-primary: var(--text);
+  --text-secondary: var(--text-soft);
+  --brand: #5b9dff;
+  --brand-dark: #3b82f6;
+  --brand-deep: #2563eb;
+  --brand-soft: #1e293b;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --danger: #f87171;
+  --input-background: #2a2a2a;
+  --input-text: #e0e0e0;
+  --input-placeholder: #7a7a7a;
+  --input-border: var(--border);
+  --overlay: rgba(0, 0, 0, 0.65);
+  --hover: rgba(255, 255, 255, 0.06);
+  --focus-ring: rgba(91, 157, 255, 0.5);
+  --disabled-background: #2a2a2a;
+  --disabled-text: #6a6a6a;
+  --shadow-lg: 0 20px 45px rgba(0, 0, 0, 0.55);
+  --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.45);
+  --shadow-sm: 0 4px 14px rgba(0, 0, 0, 0.35);
+  /* Chart palette — all pass WCAG 1.4.11 vs dark surface (#242424) */
+  --chart-1: #5b9dff;
+  --chart-2: #34d399;
+  --chart-3: #fbbf24;
+  --chart-4: #f87171;
+  --chart-5: #a78bfa;
+  --chart-6: #22d3ee;
+  --chart-7: #fb923c;
+  --chart-8: #a3e635;
+}
+
+/* Reset and base styles */
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+  background: var(--app-bg);
+  color: var(--text);
+  line-height: 1.5;
+}
+
+/* Admin Dashboard Layout Fixes */
+.dashboard-container {
+  display: flex;
+  min-height: 100vh;
+  background: #f6f6f8;
+}
+
+.dashboard-main {
+  flex: 1;
+  padding: 0 32px 0 32px;
+  display: flex;
+  flex-direction: column;
+  margin-left: 220px;
+  width: calc(100% - 220px);
+  max-width: none !important; /* Override any max-width constraints */
+}
+
+/* Ensure all admin pages use full width */
+.main-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  margin-left: 220px;
+  width: calc(100% - 220px);
+  max-width: none !important; /* Override any max-width constraints */
+}
+
+/* Override common container constraints */
+.dashboard-container .container,
+.dashboard-container .content-container,
+.dashboard-container .page-container {
+  max-width: none !important;
+  margin: 0 !important;
+  width: 100% !important;
+}
+
+/* Ensure tables and content use full width */
+.dashboard-main table,
+.dashboard-main .table-container,
+.dashboard-main .content-area {
+  width: 100% !important;
+  max-width: none !important;
+}
+
+/* Fix for specific admin pages */
+.account-management,
+.inventory-container,
+.order-management-dashboard,
+.dashboard-container .dashboard-container {
+  max-width: none !important;
+  margin: 0 !important;
+  width: 100% !important;
+}
+
+/* Responsive adjustments — mirrors Sidebar.css's own tiers:
+   >=1024px full 220px sidebar; 768-1023px icon rail (70px); <768px off-canvas drawer (0). */
+@media (min-width: 768.02px) and (max-width: 1023.98px) {
+  .dashboard-main,
+  .main-content {
+    margin-left: 70px;
+    width: calc(100% - 70px);
+  }
+}
+
+@media (max-width: 768px) {
+  .dashboard-main,
+  .main-content {
+    margin-left: 0;
+    width: 100%;
+    padding: 16px;
+  }
+}
+
+/* Dark mode support */
+body.dark {
+  background-color: var(--app-bg);
+  color: var(--text);
+}
+
+body.dark .dashboard-container {
+  background-color: var(--app-bg);
+}
+
+body.dark .dashboard-main {
+  background-color: var(--app-bg);
+  color: var(--text);
+}

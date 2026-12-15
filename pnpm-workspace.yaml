@@ -1,0 +1,7 @@
+# The mobile app (Mobile/) is not part of the workspace: Expo keeps its own npm install.
+packages:
+  - "Website/client"
+  - "Website/server"
+onlyBuiltDependencies:
+  - bcrypt
+  - esbuild

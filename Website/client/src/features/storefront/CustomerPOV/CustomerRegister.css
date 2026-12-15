@@ -1,0 +1,359 @@
+/* Customer Registration Container */
+.customer-register-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 100vh;
+  background: #f2efe3;
+  font-family: 'Cormorant Garamond', serif;
+  color: #3a3550;
+  padding: 0;
+  margin: 0;
+}
+
+/* Registration Card */
+.customer-register-card {
+  background: #fff;
+  padding: 48px 56px;
+  border-radius: 16px;
+  box-shadow: 0 4px 24px rgba(108, 99, 255, 0.08);
+  width: 100%;
+  max-width: 580px;
+  margin: 40px auto 60px auto;
+  border: 1.5px solid #ece9f6;
+  position: relative;
+}
+
+.customer-register-card h2 {
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 2.5rem;
+  font-weight: 600;
+  color: #6c63ff;
+  text-align: center;
+  margin-bottom: 12px;
+  letter-spacing: 0.03em;
+}
+
+.customer-register-card h2::after {
+  content: '';
+  display: block;
+  width: 60px;
+  height: 3px;
+  background: linear-gradient(90deg, #6c63ff 0%, #b993d6 100%);
+  margin: 16px auto 0 auto;
+  border-radius: 2px;
+}
+
+/* Subtitle */
+.register-subtitle {
+  text-align: center;
+  font-family: 'Lora', serif;
+  font-size: 1rem;
+  color: #5a5470;
+  margin-bottom: 32px;
+  line-height: 1.5;
+}
+
+/* Form Styling */
+.register-form {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  position: relative;
+}
+
+.form-group label {
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #3a3550;
+  letter-spacing: 0.02em;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.form-group label::before {
+  content: '✦';
+  color: #b993d6;
+  font-size: 0.7rem;
+  opacity: 0.6;
+}
+
+.form-group input,
+.form-group select {
+  padding: 14px 16px;
+  border: 1.5px solid #e0dce8;
+  border-radius: 10px;
+  font-size: 1rem;
+  font-family: 'Lora', serif;
+  background: #fcfbff;
+  color: #3a3550;
+  transition: all 0.3s ease;
+  box-shadow: 0 1px 3px rgba(108, 99, 255, 0.04);
+}
+
+.form-group input:focus,
+.form-group select:focus {
+  outline: none;
+  border-color: #6c63ff;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(108, 99, 255, 0.1), 0 2px 8px rgba(108, 99, 255, 0.08);
+  transform: translateY(-1px);
+}
+
+.form-group input::placeholder {
+  color: #b0a8c0;
+  font-style: italic;
+}
+
+.form-group input.error,
+.form-group select.error {
+  border-color: #e74c3c;
+  background: #fff5f5;
+}
+
+/* Error and Success Messages */
+.error-message {
+  color: #e74c3c;
+  font-size: 0.85rem;
+  font-family: 'Lora', serif;
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  animation: slideDown 0.3s ease;
+}
+
+.error-message::before {
+  content: '⚠';
+  font-size: 0.9rem;
+}
+
+.success-message {
+  background: linear-gradient(135deg, #d4edda 0%, #c3e6cb 100%);
+  color: #155724;
+  padding: 14px 18px;
+  border-radius: 10px;
+  font-family: 'Lora', serif;
+  font-size: 0.95rem;
+  margin-bottom: 20px;
+  border: 1.5px solid #b7d8c0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  animation: slideDown 0.3s ease;
+}
+
+.success-message::before {
+  content: '✓';
+  font-size: 1.2rem;
+  font-weight: bold;
+}
+
+/* Small Text (Checking...) */
+.form-group small {
+  font-family: 'Lora', serif;
+  font-size: 0.85rem;
+  color: #6c63ff;
+  font-style: italic;
+  margin-top: 4px;
+}
+
+/* Submit Button */
+.submit-button {
+  background: linear-gradient(90deg, #6c63ff 0%, #b993d6 100%);
+  color: #fff;
+  padding: 16px 32px;
+  border: none;
+  border-radius: 12px;
+  font-size: 1.15rem;
+  font-family: 'Cormorant Garamond', serif;
+  font-weight: 600;
+  cursor: pointer;
+  margin-top: 12px;
+  box-shadow: 0 4px 16px rgba(108, 99, 255, 0.2);
+  transition: all 0.3s ease;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.submit-button:hover:not(:disabled) {
+  background: linear-gradient(90deg, #b993d6 0%, #6c63ff 100%);
+  box-shadow: 0 6px 24px rgba(108, 99, 255, 0.3);
+  transform: translateY(-2px);
+}
+
+.submit-button:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.submit-button:disabled {
+  background: linear-gradient(90deg, #c0b8d8 0%, #d8cfe8 100%);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* Profile Picture Upload */
+input[type="file"] {
+  padding: 12px;
+  border: 1.5px dashed #b993d6;
+  border-radius: 10px;
+  width: 100%;
+  background: #fcfbff;
+  font-family: 'Lora', serif;
+  font-size: 0.9rem;
+  color: #5a5470;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+
+input[type="file"]:hover {
+  border-color: #6c63ff;
+  background: #f7f5fa;
+}
+
+input[type="file"]::-webkit-file-upload-button {
+  background: linear-gradient(90deg, #6c63ff 0%, #b993d6 100%);
+  color: white;
+  padding: 10px 20px;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  margin-right: 12px;
+  font-family: 'Cormorant Garamond', serif;
+  font-weight: 600;
+  font-size: 0.9rem;
+  transition: all 0.2s ease;
+}
+
+input[type="file"]::-webkit-file-upload-button:hover {
+  background: linear-gradient(90deg, #b993d6 0%, #6c63ff 100%);
+  transform: translateY(-1px);
+}
+
+/* Preview Container */
+.preview-container {
+  margin-top: 16px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.preview-image {
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 3px solid #b993d6;
+  box-shadow: 0 4px 16px rgba(108, 99, 255, 0.15);
+  animation: fadeIn 0.3s ease;
+}
+
+/* Login Link */
+.login-link {
+  text-align: center;
+  margin-top: 24px;
+  font-family: 'Lora', serif;
+  font-size: 0.95rem;
+  color: #5a5470;
+}
+
+.login-link a {
+  color: #6c63ff;
+  font-weight: 600;
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+.login-link a:hover {
+  color: #b993d6;
+  text-decoration: underline;
+}
+
+/* Animations */
+@keyframes slideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Responsive Design */
+@media (max-width: 768px) {
+  .customer-register-card {
+    padding: 36px 32px;
+    margin: 24px 16px 40px 16px;
+    max-width: 100%;
+  }
+
+  .customer-register-card h2 {
+    font-size: 2rem;
+  }
+
+  .form-group {
+    gap: 6px;
+  }
+
+  .submit-button {
+    padding: 14px 28px;
+    font-size: 1.05rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .customer-register-card {
+    padding: 28px 20px;
+    margin: 16px 12px 32px 12px;
+    border-radius: 12px;
+  }
+
+  .customer-register-card h2 {
+    font-size: 1.75rem;
+  }
+
+  .register-subtitle {
+    font-size: 0.9rem;
+  }
+
+  .form-group label {
+    font-size: 0.95rem;
+  }
+
+  .form-group input,
+  .form-group select {
+    padding: 12px 14px;
+    font-size: 0.95rem;
+  }
+
+  .submit-button {
+    padding: 13px 24px;
+    font-size: 1rem;
+  }
+
+  .preview-image {
+    width: 100px;
+    height: 100px;
+  }
+}
