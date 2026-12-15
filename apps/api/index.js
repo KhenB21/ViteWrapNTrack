@@ -172,10 +172,15 @@ pool.connect(async (err, client, release) => {
     console.log('✅ Database pool connected (initial test)');
     release();
     
-    // Run auto-migrations after successful connection (non-blocking)
-    runAutoMigrations().catch(err => {
-      console.error('Migration error (non-blocking):', err.message);
-    });
+    // Auto-migrations on start-up are off unless AUTO_MIGRATE=true, so a new or
+    // freshly restored database is never changed just by starting the server.
+    if (process.env.AUTO_MIGRATE === 'true') {
+      runAutoMigrations().catch(err => {
+        console.error('Migration error (non-blocking):', err.message);
+      });
+    } else {
+      console.log('[Startup] Auto-migrations skipped (set AUTO_MIGRATE=true to enable)');
+    }
   }
 });
 

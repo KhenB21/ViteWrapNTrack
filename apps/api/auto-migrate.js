@@ -44,7 +44,9 @@ async function runAutoMigrations() {
         console.log(`🔄 Executing migration: ${migrationFile}`);
         
         const filePath = path.join(migrationsDir, migrationFile);
-        const sql = fs.readFileSync(filePath, 'utf8');
+        // Run only the "Up" part. Running the whole file also ran the
+        // "-- Down Migration:" part, which undoes the migration (e.g. 001 dropped every table).
+        const sql = fs.readFileSync(filePath, 'utf8').split('-- Down Migration:')[0];
         
         // Start transaction
         await pool.query('BEGIN');
