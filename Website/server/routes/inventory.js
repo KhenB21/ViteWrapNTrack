@@ -558,7 +558,8 @@ router.delete('/:sku', optionalVerifyToken, requireInventoryWrite, async (req, r
     const { rows } = await pool.query('SELECT sku, name, archived_at FROM products WHERE sku = $1', [sku]);
     if (!rows.length) return res.status(404).json({ success: false, message: 'Item not found' });
     if (rows[0].archived_at) return res.json({ success: true, alreadyArchived: true, message: 'Item is already archived' });
-    await pool.query('UPDATE products SET archived_at = now(), shown_in_shop = false WHERE sku = $1', [sku]);
+    await pool.query('UPDATE products SET archived_at = now() WHERE sku = $1', [sku]);
+    await pool.query('DELETE FROM shop_listings WHERE product_id = (SELECT id FROM products WHERE sku = $1)', [sku]);
     logActivity(req, 'Product archived', sku);
     broadcastInventoryArchived({ sku, product: { sku, name: rows[0].name }, updatedBy: getActorInfo(req) });
     return res.json({ success: true, archived: true, message: 'Item archived successfully', product: { sku, name: rows[0].name } });

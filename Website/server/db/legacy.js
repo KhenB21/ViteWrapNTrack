@@ -32,7 +32,7 @@ const inventoryItems = `(
          COALESCE(p.barcode, p.sku)      AS barcode_value,
          p.sku                           AS qr_value,
          p.reorder_level,
-         p.shown_in_shop,
+         EXISTS (SELECT 1 FROM shop_listings sl WHERE sl.product_id = p.id) AS shown_in_shop,
          p.image_url,
          p.image_public_id,
          NULL::text                      AS image_data,

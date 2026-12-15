@@ -6,8 +6,8 @@ INSERT INTO suppliers (company_name, contact_person, email, mobile, street, bara
   ('Sample Coffee Roasters',   'Ben Cruz',     'hello@sample-coffee.test',  '09170000002', '8 Bean Ave.',   'Poblacion',   'Makati',      'Metro Manila', '1210', 'Local',    'Small',  3, 'Coffee beans and drip bags'),
   ('Sample Home Goods',        'Carla Reyes',  'sales@sample-home.test',    '09170000003', '45 Craft Rd.',  'Lahug',       'Cebu City',   'Cebu',         '6000', 'National', 'Medium', 7, 'Candles, mugs, linen');
 
-INSERT INTO products (sku, barcode, name, description, category_id, supplier_id, uom, cost_price, selling_price, reorder_level, stock_on_hand, is_expirable, expires_on, shown_in_shop)
-SELECT v.sku, v.barcode, v.name, v.description, c.id, s.id, v.uom, v.cost, v.price, v.reorder, v.stock, v.expirable, v.expires::date, v.shop
+INSERT INTO products (sku, barcode, name, description, category_id, supplier_id, uom, cost_price, selling_price, reorder_level, stock_on_hand, is_expirable, expires_on)
+SELECT v.sku, v.barcode, v.name, v.description, c.id, s.id, v.uom, v.cost, v.price, v.reorder, v.stock, v.expirable, v.expires::date
 FROM (VALUES
   ('PKG-001', '4800000000011', 'Kraft Gift Box (Medium)',   'Rigid kraft box with lid, 25 x 20 x 10 cm', 'packaging',            'Sample Paper & Boxes Co.', 'Piece',   45.00,  90.00, 20, 120, false, NULL,         true),
   ('PKG-002', '4800000000028', 'Satin Ribbon (Ivory)',      '1 inch satin ribbon, 10 m roll',            'packaging',            'Sample Paper & Boxes Co.', 'Roll',   35.00,  70.00, 10,  40, false, NULL,         true),
@@ -21,6 +21,10 @@ FROM (VALUES
 ) AS v(sku, barcode, name, description, category_slug, supplier_name, uom, cost, price, reorder, stock, expirable, expires, shop)
 JOIN categories c ON c.slug = v.category_slug
 LEFT JOIN suppliers s ON s.company_name = v.supplier_name;
+
+-- Listed in the online boutique, under their own category (all but the linen towel).
+INSERT INTO shop_listings (category_id, product_id)
+SELECT category_id, id FROM products WHERE sku <> 'FAB-001';
 
 -- Opening stock recorded as movements so the ledger matches stock_on_hand.
 INSERT INTO stock_movements (product_id, type, quantity_change, reason)
