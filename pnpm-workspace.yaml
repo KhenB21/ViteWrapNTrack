@@ -1,7 +1,7 @@
-# The mobile app (mobile-version/) is not part of the workspace: Expo keeps its own npm install.
+# The mobile app (Mobile/) is not part of the workspace: Expo keeps its own npm install.
 packages:
-  - "website-version/client"
-  - "website-version/server"
+  - "Website/client"
+  - "Website/server"
 onlyBuiltDependencies:
   - bcrypt
   - esbuild

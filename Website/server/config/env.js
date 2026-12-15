@@ -1,4 +1,4 @@
-// Loads settings for local development from website-version/server/.env.local and .env.
+// Loads settings for local development from Website/server/.env.local and .env.
 // Both files are read when present; a value already set (by Render, or by .env.local)
 // is never overwritten, so .env.local wins over .env.
 const path = require('path');

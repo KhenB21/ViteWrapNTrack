@@ -1,5 +1,5 @@
 # Local test database only. The apps run with pnpm, not Docker.
-# Start with: pnpm db:up   (then set DB_HOST=127.0.0.1 in website-version/server/.env.local)
+# Start with: pnpm db:up   (then set DB_HOST=127.0.0.1 in Website/server/.env.local)
 services:
   db:
     image: postgres:16-alpine

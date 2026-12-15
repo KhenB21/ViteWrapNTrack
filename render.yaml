@@ -56,7 +56,7 @@ services:
     name: wrapntrack-web
     runtime: static
     buildCommand: corepack enable && pnpm install --frozen-lockfile --filter @wnt/web... && pnpm build
-    staticPublishPath: website-version/client/dist
+    staticPublishPath: Website/client/dist
     envVars:
       - key: NODE_VERSION
         value: "22"
